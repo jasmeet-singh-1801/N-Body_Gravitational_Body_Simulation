@@ -16,7 +16,9 @@ whole team. Everything after that tag is my own continued work on it.
 
 Each body has mass $m_i$, position $q_i$ and momentum $p_i$. The Hamiltonian is
 
-$$H = \sum_i \frac{\|p_i\|^2}{2m_i} - G \sum_{i<j} \frac{m_i m_j}{\|q_i - q_j\|}$$
+```math
+H = \sum_i \frac{\lVert p_i \rVert^2}{2 m_i} - G \sum_{i<j} \frac{m_i m_j}{\lVert q_i - q_j \rVert}
+```
 
 and the equations of motion are $\dot q_i = p_i / m_i$ and
 $\dot p_i = -\partial H / \partial q_i$.
