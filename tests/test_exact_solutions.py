@@ -7,7 +7,7 @@ from nbody_sim.analytics.two_body import TwoBodySolution
 
 class TestExactSolutions:
 
-    def test_euler_collinear_match(self, integrator, integrator_args, init_n_vars):
+    def test_euler_collinear_match(self, integrator, integrator_args, init_n_vars, position_tol):
         m = np.array([10.0, 1.0, 5.0])
         solver = EulerCollinearSolution()
 
@@ -25,9 +25,9 @@ class TestExactSolutions:
         pos_sim = n_vars_sim[:, 0, :, -1]
         pos_truth = n_vars_truth[:, 0, :, -1]
 
-        assert np.allclose(pos_sim, pos_truth, rtol=1e-3, atol=1e-3), f"Euler positions drifted. \nTruth: {pos_truth}\nSim: {pos_sim}"
+        assert np.allclose(pos_sim, pos_truth, rtol=0, atol=position_tol), f"Euler positions drifted. \nTruth: {pos_truth}\nSim: {pos_sim}"
 
-    def test_lagrange_equilateral_match(self, integrator, integrator_args, init_n_vars):
+    def test_lagrange_equilateral_match(self, integrator, integrator_args, init_n_vars, position_tol):
         m = np.array([1.0, 1.0, 1.0])
         solver = EquilaterTriangleSolution()
 
@@ -45,7 +45,7 @@ class TestExactSolutions:
         pos_sim = n_vars_sim[:, 0, :, -1]
         pos_truth = n_vars_truth[:, 0, :, -1]
 
-        assert np.allclose(pos_sim, pos_truth, rtol=1e-3, atol=1e-3)
+        assert np.allclose(pos_sim, pos_truth, rtol=0, atol=position_tol)
 
     @pytest.mark.parametrize(
         "masses, positions, momenta",
@@ -56,7 +56,7 @@ class TestExactSolutions:
             pytest.param([1.0, 1.0], [[-5, 2, 0], [5, -2, 0]], [[0.8, 0, 0], [-0.8, 0, 0]], id="hyperbolic"),
         ],
     )
-    def test_two_body_match(self, integrator, integrator_args, masses, positions, momenta):
+    def test_two_body_match(self, integrator, integrator_args, position_tol, masses, positions, momenta):
         m = np.array(masses)
         time_steps = integrator_args["time_steps"]
 
@@ -79,4 +79,4 @@ class TestExactSolutions:
         pos_sim = n_vars_sim[:, 0, :, -1]
         pos_truth = n_vars_truth[:, 0, :, -1]
 
-        assert np.allclose(pos_sim, pos_truth, rtol=1e-3, atol=1e-3)
+        assert np.allclose(pos_sim, pos_truth, rtol=0, atol=position_tol)

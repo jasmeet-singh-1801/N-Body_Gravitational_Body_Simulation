@@ -35,7 +35,7 @@ class EulerCollinearSolution:
             print(f"Euler Solution | Chi: {chi:.4f} | Omega: {omega:.4f}")
 
         n_vars = np.zeros((3, 2, 3, time_steps))
-        t_array = np.linspace(0, dt * time_steps, time_steps)
+        t_array = np.arange(time_steps) * dt
         
         for i, t in enumerate(t_array):
             theta = omega * t
@@ -82,7 +82,7 @@ class EquilaterTriangleSolution:
             print(f"Lagrange Solution | Omega: {omega:.4f}")
 
         n_vars = np.zeros((3, 2, 3, time_steps))
-        t_array = np.linspace(0, dt * time_steps, time_steps)
+        t_array = np.arange(time_steps) * dt
         
         for i, t in enumerate(t_array):
             theta = omega * t

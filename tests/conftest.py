@@ -7,6 +7,15 @@ from nbody_sim.simulation import symplectic_euler_integrator, velocity_verlet_in
 def integrator(request):
     return request.param
 
+
+@pytest.fixture
+def position_tol(integrator):
+    # Absolute position tolerance after ~1 time unit at dt = 1e-3. Velocity Verlet
+    # is second order (observed errors <= 1e-6), symplectic Euler first order
+    # (observed errors up to ~1.3e-3), so one shared tolerance would either fail
+    # symplectic Euler or barely test velocity Verlet.
+    return {velocity_verlet_integrator: 1e-5, symplectic_euler_integrator: 5e-3}[integrator]
+
 @pytest.fixture
 def integrator_args():
     return {
