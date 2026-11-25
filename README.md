@@ -15,11 +15,15 @@ whole team. Everything after that tag is my own continued work on it.
 
 Each body has mass $m_i$, position $q_i$ and momentum $p_i$. The Hamiltonian is
 
-$$H = \sum_i \frac{\|p_i\|^2}{2 m_i} - G \sum_{i < j} \frac{m_i m_j}{\|q_i - q_j\|}$$
+$$
+H = \sum_i \frac{\|p_i\|^2}{2 m_i} - G \sum_{i < j} \frac{m_i m_j}{\|q_i - q_j\|}
+$$
 
 The equations of motion are:
 
-$$\dot{q}_i = \frac{p_i}{m_i}, \qquad \dot{p}_i = -\frac{\partial H}{\partial q_i}$$
+$$
+\dot{q}_i = \frac{p_i}{m_i}, \qquad \dot{p}_i = -\frac{\partial H}{\partial q_i}
+$$
 
 Distances below `tolerance` are clamped to `tolerance` when forces are
 computed. This only prevents division by zero; it is not gravitational
