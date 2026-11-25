@@ -23,7 +23,6 @@ kiwisolver==1.4.9
 llvmlite==0.46.0
 matplotlib==3.10.8
 more-itertools==10.8.0
--e git+ssh://git@git.imp.fu-berlin.de/cs-p1-a/gravitational-n-body-simulation.git@e3acda3e3a55e9db28fe479ef8b20b609cc9782d#egg=nbody_sim
 numba==0.64.0
 numpy==2.4.2
 packaging==26.0

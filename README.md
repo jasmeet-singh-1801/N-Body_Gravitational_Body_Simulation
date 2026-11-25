@@ -4,7 +4,13 @@ This project implements a numerical simulation of the gravitational N-body probl
 Different initial scenarios and numerical integrators are supported, along with
 visualization and diagnostic tools to analyze the system’s behavior.
 
-The project was developed as part of a Computational Science course project.
+## Origin
+
+This started as a team project for a Computational Sciences course at
+Freie Universität Berlin, which I was part of from the start. The state
+presented in the course is tagged
+[`course-submission`](../../tree/course-submission) and was written by the
+whole team. Everything after that tag is my own continued work on it.
 
 ---
 
