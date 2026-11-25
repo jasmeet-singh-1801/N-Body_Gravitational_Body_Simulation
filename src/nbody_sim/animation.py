@@ -43,9 +43,16 @@ def body_sizes(n_mass, smallest=25.0, largest=260.0):
 
 
 def com_positions(n_vars, n_mass):
-    """Positions (N, 3, T) relative to the centre of mass."""
+    """
+    Positions (N, 3, T) relative to the centre of mass. If the total momentum changes
+    (external forces, e.g. frozen bodies) that frame is not inertial, so positions stay as they are.
+    """
     m = n_mass.ravel()
     q = n_vars[:, 0]
+    total_p = n_vars[:, 1].sum(axis=0)
+    scale = np.abs(n_vars[:, 1]).sum(axis=0).max() + 1e-300
+    if np.ptp(total_p, axis=1).max() > 1e-6 * scale:
+        return q
     return q - np.einsum("i,ijt->jt", m, q)[None] / m.sum()
 
 
@@ -104,17 +111,26 @@ def _titles(fig, title, subtitle):
         fig.text(0.5, 0.925, subtitle, ha="center", va="top", color=FOREGROUND, fontsize=9)
 
 
-def _save(ani, fig, save_path, fps):
+def _save(ani, fig, save_path, fps, show):
     if save_path is not None:
         ani.save(save_path, writer="ffmpeg", fps=fps, dpi=120, savefig_kwargs={"facecolor": BACKGROUND})
+    if show:
+        plt.show()  # plays the animation in a window
     plt.close(fig)
 
 
+def _fading_colors(rgba, n_segments, max_alpha):
+    """Colours for n_segments trail pieces, transparent at the tail and max_alpha at the body."""
+    colors = np.tile(rgba, (n_segments, 1))
+    colors[:, 3] = max_alpha * np.linspace(0.0, 1.0, n_segments) ** 1.5
+    return colors
+
+
 def animate_few_bodies(n_vars, n_mass, dt, save_path, title="N-Body Simulation", subtitle="",
-                       body_names=None, hamiltonian=None, trail_frames=200, fps=20):
+                       body_names=None, hamiltonian=None, trail_frames=200, fps=20, show=False):
     """
     n_vars are the frames to show (N, 2, 3, F), dt the time between frames.
-    hamiltonian (F,) adds the energy error panel.
+    hamiltonian (F,) adds the energy error panel. show opens a window after saving.
     """
     q = com_positions(n_vars, n_mass)
     n_bodies, _, n_frames = q.shape
@@ -136,7 +152,9 @@ def animate_few_bodies(n_vars, n_mass, dt, save_path, title="N-Body Simulation",
         ax.set_aspect("equal")
         ax.set_xlabel(labels[0])
         ax.set_ylabel(labels[1])
-        trails = [ax.add_collection(LineCollection([], linewidths=1.6)) for _ in range(n_bodies)]
+        # wide faint line under a thin bright one gives a glowing trail
+        halos = [ax.add_collection(LineCollection([], linewidths=6, capstyle="round")) for _ in range(n_bodies)]
+        trails = [ax.add_collection(LineCollection([], linewidths=1.6, capstyle="round")) for _ in range(n_bodies)]
         glow = ax.scatter(xy[:, 0, 0], xy[:, 1, 0], s=sizes * 5, c=colors, alpha=0.15, linewidths=0)
         core = ax.scatter(xy[:, 0, 0], xy[:, 1, 0], s=sizes, c=colors, linewidths=0, zorder=3)
         coords = xy
@@ -147,6 +165,7 @@ def animate_few_bodies(n_vars, n_mass, dt, save_path, title="N-Body Simulation",
         for set_lim in (ax.set_xlim, ax.set_ylim, ax.set_zlim):
             set_lim(-extent, extent)
         ax.set_box_aspect((1, 1, 1))
+        halos = [ax.add_collection(Line3DCollection([], linewidths=6)) for _ in range(n_bodies)]
         trails = [ax.add_collection(Line3DCollection([], linewidths=1.6)) for _ in range(n_bodies)]
         glow = ax.scatter(*q[:, :, 0].T, s=sizes * 5, c=colors, alpha=0.15, linewidths=0, depthshade=False)
         core = ax.scatter(*q[:, :, 0].T, s=sizes, c=colors, linewidths=0, depthshade=False)
@@ -168,14 +187,13 @@ def animate_few_bodies(n_vars, n_mass, dt, save_path, title="N-Body Simulation",
 
     def update(i):
         start = max(0, i - trail_frames)
-        fade = np.linspace(0.0, 0.9, max(i - start, 1))
         for n in range(n_bodies):
             pts = coords[n, :, start:i + 1].T
             segments = np.stack([pts[:-1], pts[1:]], axis=1)
-            seg_colors = np.tile(rgba[n], (len(segments), 1))
-            seg_colors[:, 3] = fade[:len(segments)]
             trails[n].set_segments(segments)
-            trails[n].set_color(seg_colors)
+            trails[n].set_color(_fading_colors(rgba[n], len(segments), 0.95))
+            halos[n].set_segments(segments)
+            halos[n].set_color(_fading_colors(rgba[n], len(segments), 0.18))
         if planar:
             core.set_offsets(coords[:, :, i])
             glow.set_offsets(coords[:, :, i])
@@ -186,10 +204,10 @@ def animate_few_bodies(n_vars, n_mass, dt, save_path, title="N-Body Simulation",
         clock.set_text(f"t = {t[i]:.2f}")
         if energy is not None:
             energy(i)
-        return trails, core, glow, clock
+        return trails, halos, core, glow, clock
 
     ani = mpl_animation.FuncAnimation(fig, update, frames=n_frames, interval=1000 / fps)
-    _save(ani, fig, save_path, fps)
+    _save(ani, fig, save_path, fps, show)
 
 
 def disk_view_extent(n_vars, n_mass):
@@ -209,9 +227,14 @@ def disk_colors(n_vars, n_mass):
 
 
 def animate_many_bodies(n_vars, n_mass, dt, save_path, title="N-Body Simulation", subtitle="",
-                        hamiltonian=None, fps=20):
-    """Face-on and edge-on view for systems with many bodies, without trails."""
+                        hamiltonian=None, fps=20, trail_frames=None, show=False):
+    """
+    Face-on and edge-on view for systems with many bodies, with short fading streaks.
+    By default the streak length keeps about 30000 line segments per frame (12 frames at 2500 stars).
+    """
     m = n_mass.ravel()
+    if trail_frames is None:
+        trail_frames = int(np.clip(30000 // len(m), 3, 12))
     q = com_positions(n_vars, n_mass)
     extent = disk_view_extent(n_vars, n_mass)
     colors = disk_colors(n_vars, n_mass)
@@ -233,6 +256,7 @@ def animate_many_bodies(n_vars, n_mass, dt, save_path, title="N-Body Simulation"
     ax_side.set_ylim(-extent / 5, extent / 5)
     ax_side.set_xlabel("x")
 
+    streaks = ax_top.add_collection(LineCollection([], linewidths=1.2, capstyle="round"))
     glow = ax_top.scatter(q[:, 0, 0], q[:, 1, 0], s=sizes * 4, c=colors, alpha=0.12, linewidths=0)
     top = ax_top.scatter(q[:, 0, 0], q[:, 1, 0], s=sizes, c=colors, linewidths=0)
     side = ax_side.scatter(q[:, 0, 0], q[:, 2, 0], s=sizes, c=colors, linewidths=0)
@@ -243,13 +267,23 @@ def animate_many_bodies(n_vars, n_mass, dt, save_path, title="N-Body Simulation"
     energy = _energy_panel(fig, [0.12, 0.05, 0.8, 0.11], t, hamiltonian) if hamiltonian is not None else None
 
     def update(i):
+        start = max(0, i - trail_frames)
+        if i > start:
+            pts = q[:, :2, start:i + 1].transpose(0, 2, 1)  # (N, L, 2)
+            segments = np.stack([pts[:, :-1], pts[:, 1:]], axis=2).reshape(-1, 2, 2)
+            n_seg = i - start
+            alpha = 0.7 * np.linspace(0.0, 1.0, n_seg) ** 1.5
+            seg_colors = np.repeat(colors, n_seg, axis=0)
+            seg_colors[:, 3] = np.tile(alpha, len(colors))
+            streaks.set_segments(segments)
+            streaks.set_color(seg_colors)
         top.set_offsets(q[:, :2, i])
         glow.set_offsets(q[:, :2, i])
         side.set_offsets(q[:, ::2, i])
         clock.set_text(f"t = {t[i]:.2f}")
         if energy is not None:
             energy(i)
-        return top, glow, side, clock
+        return streaks, top, glow, side, clock
 
     ani = mpl_animation.FuncAnimation(fig, update, frames=q.shape[2], interval=1000 / fps)
-    _save(ani, fig, save_path, fps)
+    _save(ani, fig, save_path, fps, show)

@@ -7,7 +7,7 @@ except Exception:
     erfc = np.vectorize(erfc)
 import matplotlib.pyplot as plt
 from itertools import product
-from nbody_sim.config import SHOW_P3M_3D_GRID, DEBUG_P3M, ALPHA, CUTOFF, GRID_SIZE, DEFAULT_INTEGRATOR_ARGS, G
+from nbody_sim.config import SHOW_P3M_3D_GRID, ALPHA, CUTOFF, GRID_SIZE, DEFAULT_INTEGRATOR_ARGS, G
 
 def compute_accelerations_p3m(
     positions: np.ndarray,
@@ -31,8 +31,6 @@ def compute_accelerations_p3m(
     if N == 0:
         return np.zeros((0, 3), dtype=float)
     
-    if DEBUG_P3M: print('Pos:', pos.shape)
-
     # --- 1) Build domain ---
     h = np.array(([0.0,0.0,0.0]))
     pos0 = np.zeros_like(pos)
@@ -80,12 +78,6 @@ def compute_accelerations_p3m(
     acc = cic_interpolate(a_grid, pos0, grid_size, h)  # (N,3)
     a_pp_near = short_range_pp_acceleration(pos0,m,G=G,tolerance=tolerance,r_cut=r_cut,alpha=alpha)
     
-    if DEBUG_P3M:
-        print('Accel PM:')
-        print(acc)
-        print('Accel PP:')
-        print(a_pp_near)
-
     acc = acc + a_pp_near
     return acc
 
@@ -134,10 +126,6 @@ def cic_deposit(pos0, masses, Ng, h):
         rho[i,   j+1, k+1] += mm * w011[idx]
         rho[i+1, j+1, k+1] += mm * w111[idx]
 
-    if DEBUG_P3M:
-        print('Sum Rho:')
-        print(np.sum(rho))
-
     return rho
 
 
@@ -166,17 +154,7 @@ def poisson_open_boundary_fft(rho, G, h, tolerance, alpha):
     dz = np.where(Z <= Ng, Z, Z - Ng2) * h[2]
     r2 = dx*dx + dy*dy + dz*dz 
 
-    if DEBUG_P3M:
-        print(r2.shape)
-        print(np.min(r2))
-        print(np.max(r2))
-
     r2[r2 < tolerance] = tolerance
-
-    if DEBUG_P3M:
-        print(r2.shape)
-        print(np.min(r2))
-        print(np.max(r2)) 
 
     if SHOW_P3M_3D_GRID: plot_volume(r2, 'r2')
 
@@ -290,10 +268,6 @@ def cic_interpolate(a_grid, pos0, Ng, h):
             a_grid[i,   j+1, k+1] * w011[idx] +
             a_grid[i+1, j+1, k+1] * w111[idx]
         )
-
-    if DEBUG_P3M:
-        print('Acceleration: ')
-        print(acc)
 
     return acc
 

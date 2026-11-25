@@ -2236,6 +2236,22 @@
         "z_scale": 0.05,
         "toomre_q": 1.5
       }
+    },
+    "disk-galaxy": {
+      "number_of_bodies": 5001,
+      "generate": {
+        "function": "disk_galaxy",
+        "n_stars": 5000,
+        "seed": 0
+      },
+      "force_calculator": "barnes-hut",
+      "integrator_args": {
+        "dt": 0.002,
+        "time_steps": 501,
+        "save_every": 10,
+        "tolerance": 1e-12,
+        "softening": 0.05
+      }
     }
   }
 }

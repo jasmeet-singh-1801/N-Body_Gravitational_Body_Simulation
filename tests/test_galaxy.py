@@ -1,10 +1,8 @@
-import importlib.util
-from pathlib import Path
-
 import matplotlib
 import numpy as np
 import pytest
 
+from nbody_sim import galaxy as gen
 from nbody_sim import graphing, scenarios
 from nbody_sim.simulation import (
     propagate_state,
@@ -14,10 +12,6 @@ from nbody_sim.simulation import (
 
 matplotlib.use("Agg")
 
-_spec = importlib.util.spec_from_file_location(
-    "generate_galaxy_disk", Path(__file__).resolve().parents[1] / "scripts" / "generate_galaxy_disk.py")
-gen = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(gen)
 
 
 @pytest.fixture(scope="module")

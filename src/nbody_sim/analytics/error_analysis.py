@@ -29,7 +29,7 @@ def set_publication_style():
         'ytick.labelsize': 10,
         'figure.titlesize': 16,
         'figure.dpi': 150,
-        'savefig.dpi': 300,
+        'savefig.dpi': 150,
         'savefig.bbox': 'tight',
         'savefig.pad_inches': 0.1,
         'axes.grid': True,
@@ -37,6 +37,70 @@ def set_publication_style():
         'grid.linestyle': '--',
         'grid.linewidth': 0.5,
     })
+
+
+# ============================================================================
+# KEPLER CHECKS
+# ============================================================================
+
+def pericentre_times(r, dt):
+    """Times of the minima of r(t), refined with a parabola through the three samples around each."""
+    i = np.where((r[1:-1] < r[:-2]) & (r[1:-1] <= r[2:]))[0] + 1
+    curvature = r[i - 1] - 2 * r[i] + r[i + 1]
+    return (i + 0.5 * (r[i - 1] - r[i + 1]) / curvature) * dt
+
+
+def orbital_period(r, dt):
+    """Mean time between pericentre passages, None if there are fewer than two."""
+    t = pericentre_times(r, dt)
+    return float(np.mean(np.diff(t))) if len(t) >= 2 else None
+
+
+def kepler_checks(r_rel, v_rel, mu, dt):
+    """
+    Relative deviations from Kepler's three laws for a bound orbit.
+    r_rel, v_rel: (3, T) relative position and velocity, mu = G (m1 + m2).
+
+    law1: max |r - p / (1 + e cos(theta - omega))| / r  (conic from the initial state)
+    law2: (max - min) / mean of the areal velocity |r x v| / 2
+    law3: |T^2 / (4 pi^2 a^3 / mu) - 1|, T measured, a from the energy
+    """
+    r0, v0 = r_rel[:, 0], v_rel[:, 0]
+    h = np.cross(r0, v0)
+    e_vec = np.cross(v0, h) / mu - r0 / np.linalg.norm(r0)
+    e = np.linalg.norm(e_vec)
+    a = -mu / (2 * (v0 @ v0 / 2 - mu / np.linalg.norm(r0)))
+    r = np.linalg.norm(r_rel, axis=0)
+
+    # angle from pericentre, measured in the orbital plane
+    p_hat = e_vec / e if e > 1e-12 else r0 / np.linalg.norm(r0)
+    q_hat = np.cross(h / np.linalg.norm(h), p_hat)
+    nu = np.arctan2(q_hat @ r_rel, p_hat @ r_rel)
+    conic = (h @ h / mu) / (1 + e * np.cos(nu))
+
+    areal = 0.5 * np.linalg.norm(np.cross(r_rel, v_rel, axis=0), axis=0)
+    period = orbital_period(r, dt)
+    law3 = abs(period**2 / (4 * np.pi**2 * a**3 / mu) - 1) if period else np.nan
+    return {
+        "e": e, "a": a, "h": np.linalg.norm(h), "period": period,
+        "law1": float(np.max(np.abs(r - conic) / r)),
+        "law2": float(np.ptp(areal) / np.mean(areal)),
+        "law3": float(law3),
+    }
+
+
+KEPLER_TOLERANCE = {"law1": 1e-3, "law2": 1e-6, "law3": 1e-3}
+
+# upper limits of the relative energy error |E(t) - E0| / |E0| for each rating
+ENERGY_RATINGS = [(1e-6, "excellent"), (1e-4, "good"), (1e-2, "acceptable"), (np.inf, "poor")]
+
+
+def energy_rating(error):
+    """Rating word and a sentence saying which limit the energy error is under."""
+    for limit, word in ENERGY_RATINGS:
+        if error < limit:
+            reason = f"below {limit:.0e}" if np.isfinite(limit) else f"above {ENERGY_RATINGS[-2][0]:.0e}"
+            return word, f"{word}: relative energy error {error:.1e} is {reason}"
 
 
 # ============================================================================
@@ -170,228 +234,89 @@ def plot_error_analysis_comprehensive(
     comparison_data: Dict,
     save_path: Optional[Union[str, Path]] = None,
     show: bool = True,
-    figsize: Tuple[int, int] = (16, 12)
+    figsize: Tuple[int, int] = (12, 8.5)
 ) -> plt.Figure:
     """
-    Create comprehensive error analysis figure with multiple panels.
-    
-    Layout:
-    - Top: Trajectory comparison (analytical vs numerical)
-    - Middle: Position error over time (linear and log scales)
-    - Bottom Left: Energy conservation error
-    - Bottom Right: Error statistics and metadata
-    
-    Parameters
-    ----------
-    comparison_data : dict
-        Output from generate_comparison_data()
-    save_path : str or Path, optional
-        Path to save figure
-    show : bool
-        Whether to display the plot
-    figsize : tuple
-        Figure size
-    
-    Returns
-    -------
-    matplotlib.figure.Figure
+    Numerical against analytical solution, four panels:
+    orbits (exact: wide faint line, simulation: thin dashed line in the same colour),
+    position error per body, relative energy error with the rating limits, and a short summary.
     """
     set_publication_style()
-    
-    fig = plt.figure(figsize=figsize)
-    
-    # Create grid layout: 3x2 with specific spans
-    gs = GridSpec(3, 2, figure=fig, 
-                  height_ratios=[1.2, 0.8, 0.8],
-                  width_ratios=[1, 1],
-                  hspace=0.3, wspace=0.3)
-    
-    # Extract data
     n_vars_truth = comparison_data['analytical']
     n_vars_sim = comparison_data['numerical']
     position_error = comparison_data['position_error']
     energy_error = comparison_data['energy_error']
-    masses = comparison_data['masses']
     dt = comparison_data['dt']
     time_steps = comparison_data['time_steps']
     solver_type = comparison_data['solver_type']
     n_bodies = comparison_data['n_bodies']
-    
     time = np.arange(time_steps) * dt
-    
-    # Color scheme
-    colors_analytical = plt.cm.Set1(np.linspace(0, 1, n_bodies))
-    colors_numerical = plt.cm.Set2(np.linspace(0, 1, n_bodies))
-    
-    # ===== TOP LEFT: Analytical Trajectory =====
-    ax1 = fig.add_subplot(gs[0, 0])
-    
+    colors = plt.cm.tab10(np.arange(n_bodies))
+    styles = ['-', '--', ':', '-.']
+
+    fig, axes = plt.subplots(2, 2, figsize=figsize, constrained_layout=True)
+    ax_orbit, ax_pos, ax_energy, ax_text = axes.ravel()
+
     for i in range(n_bodies):
-        x = n_vars_truth[i, 0, 0, :]
-        y = n_vars_truth[i, 0, 1, :]
-        ax1.plot(x, y, color=colors_analytical[i], linewidth=2.5, 
-                label=f'Body {i} (analytical)', alpha=0.8)
-        ax1.plot(x[0], y[0], 'o', color=colors_analytical[i], markersize=8,
-                markeredgecolor='black', markeredgewidth=0.5)
-        ax1.plot(x[-1], y[-1], 's', color=colors_analytical[i], markersize=8,
-                markeredgecolor='black', markeredgewidth=0.5)
-    
-    ax1.set_xlabel('X Position', fontweight='bold')
-    ax1.set_ylabel('Y Position', fontweight='bold')
-    ax1.set_title(f'{solver_type} - Analytical Solution', fontweight='bold', fontsize=13)
-    ax1.set_aspect('equal', adjustable='datalim')
-    ax1.grid(True, alpha=0.3)
-    ax1.legend(loc='best', fontsize=8)
-    
-    # Add info box
-    ax1.text(0.02, 0.98, f"Bodies: {n_bodies}\nSteps: {time_steps}\ndt: {dt:.4f}",
-            transform=ax1.transAxes, fontsize=9, verticalalignment='top',
-            bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
-    
-    # ===== TOP RIGHT: Numerical Trajectory =====
-    ax2 = fig.add_subplot(gs[0, 1])
-    
+        ax_orbit.plot(n_vars_truth[i, 0, 0], n_vars_truth[i, 0, 1], color=colors[i], lw=6, alpha=0.25)
+        ax_orbit.plot(n_vars_sim[i, 0, 0], n_vars_sim[i, 0, 1], '--', color=colors[i], lw=1.2,
+                      label=f'body {i}')
+        ax_orbit.plot(n_vars_truth[i, 0, 0, 0], n_vars_truth[i, 0, 1, 0], 'o', color=colors[i], ms=6)
+    ax_orbit.plot([], [], color='0.5', lw=6, alpha=0.25, label='exact')
+    ax_orbit.plot([], [], '--', color='0.3', lw=1.2, label='simulation')
+    ax_orbit.set_aspect('equal', adjustable='datalim')
+    ax_orbit.set_xlabel('x')
+    ax_orbit.set_ylabel('y')
+    ax_orbit.set_title('Orbits (dots: start)')
+    ax_orbit.legend(fontsize=8, ncol=2)
+
     for i in range(n_bodies):
-        x = n_vars_sim[i, 0, 0, :]
-        y = n_vars_sim[i, 0, 1, :]
-        ax2.plot(x, y, '--', color=colors_numerical[i], linewidth=2,
-                label=f'Body {i} (numerical)', alpha=0.8)
-        ax2.plot(x[0], y[0], 'o', color=colors_numerical[i], markersize=8,
-                markeredgecolor='black', markeredgewidth=0.5)
-        ax2.plot(x[-1], y[-1], 's', color=colors_numerical[i], markersize=8,
-                markeredgecolor='black', markeredgewidth=0.5)
-    
-    ax2.set_xlabel('X Position', fontweight='bold')
-    ax2.set_ylabel('Y Position', fontweight='bold')
-    ax2.set_title(f'{solver_type} - Numerical Solution', fontweight='bold', fontsize=13)
-    ax2.set_aspect('equal', adjustable='datalim')
-    ax2.grid(True, alpha=0.3)
-    ax2.legend(loc='best', fontsize=8)
-    
-    # ===== MIDDLE LEFT: Position Error (Linear) =====
-    ax3 = fig.add_subplot(gs[1, 0])
-    
-    for i in range(n_bodies):
-        ax3.plot(time, position_error[i], color=colors_analytical[i], 
-                linewidth=1.5, label=f'Body {i}')
-    
-    ax3.set_xlabel('Time', fontweight='bold')
-    ax3.set_ylabel('Position Error', fontweight='bold')
-    ax3.set_title('Position Error Over Time (Linear Scale)', fontweight='bold', fontsize=12)
-    ax3.grid(True, alpha=0.3)
-    ax3.legend(loc='best', fontsize=8)
-    
-    # Add minor ticks
-    ax3.xaxis.set_minor_locator(AutoMinorLocator())
-    ax3.yaxis.set_minor_locator(AutoMinorLocator())
-    
-    # ===== MIDDLE RIGHT: Position Error (Log) =====
-    ax4 = fig.add_subplot(gs[1, 1])
-    
-    for i in range(n_bodies):
-        ax4.semilogy(time, position_error[i] + 1e-16, color=colors_analytical[i],
-                    linewidth=1.5, label=f'Body {i}')
-    
-    ax4.set_xlabel('Time', fontweight='bold')
-    ax4.set_ylabel('Position Error (log scale)', fontweight='bold')
-    ax4.set_title('Position Error Over Time (Log Scale)', fontweight='bold', fontsize=12)
-    ax4.grid(True, alpha=0.3, which='both')
-    ax4.legend(loc='best', fontsize=8)
-    
-    # ===== BOTTOM LEFT: Energy Error =====
-    ax5 = fig.add_subplot(gs[2, 0])
-    
-    ax5.semilogy(time, energy_error + 1e-16, 'k-', linewidth=2, label='Relative Energy Error')
-    ax5.set_xlabel('Time', fontweight='bold')
-    ax5.set_ylabel('Relative Energy Error', fontweight='bold')
-    ax5.set_title('Energy Conservation Error', fontweight='bold', fontsize=12)
-    ax5.grid(True, alpha=0.3, which='both')
-    ax5.legend(loc='best', fontsize=9)
-    
-    # Add mean and max error annotations
-    mean_error = np.mean(energy_error)
-    max_error = np.max(energy_error)
-    
-    error_text = f"Mean error: {mean_error:.2e}\nMax error: {max_error:.2e}"
-    ax5.text(0.98, 0.98, error_text, transform=ax5.transAxes,
-            fontsize=10, verticalalignment='top', horizontalalignment='right',
-            bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8))
-    
-    # ===== BOTTOM RIGHT: Error Statistics Panel =====
-    ax6 = fig.add_subplot(gs[2, 1])
-    ax6.axis('off')
-    
-    # Calculate comprehensive statistics
-    final_position_error = position_error[:, -1]
-    max_position_error = np.max(position_error, axis=1)
-    mean_position_error = np.mean(position_error, axis=1)
-    
-    # Determine integrator quality
-    if max_error < 1e-6:
-        quality = "🌟 Excellent"
-        quality_color = '#90EE90'
-    elif max_error < 1e-4:
-        quality = "✅ Good"
-        quality_color = '#FFF2CC'
-    elif max_error < 1e-2:
-        quality = "⚠️ Acceptable"
-        quality_color = '#FFCCCC'
-    else:
-        quality = "❌ Needs Improvement"
-        quality_color = '#FFB6B6'
-    
-    # Create statistics table
-    stats_text = (
-        f"{solver_type} ERROR ANALYSIS\n"
-        f"{'='*40}\n\n"
-        f"Simulation Parameters:\n"
-        f"  dt = {dt:.4f}\n"
-        f"  Steps = {time_steps}\n"
-        f"  Total time = {time_steps*dt:.2f}\n\n"
-        f"Position Error (per body):\n"
-    )
-    
-    for i in range(n_bodies):
-        stats_text += (
-            f"  Body {i}:\n"
-            f"    Final:  {final_position_error[i]:.2e}\n"
-            f"    Max:    {max_position_error[i]:.2e}\n"
-            f"    Mean:   {mean_position_error[i]:.2e}\n"
-        )
-    
-    stats_text += (
-        f"\nEnergy Error:\n"
-        f"  Mean: {mean_error:.2e}\n"
-        f"  Max:  {max_error:.2e}\n\n"
-        f"Integrator Quality: {quality}\n"
-    )
-    
-    # Add time step suggestion
-    if max_error > 1e-2:
-        stats_text += f"\n⚠️ Consider reducing dt (currently {dt})"
-    if max_error < 1e-8:
-        stats_text += f"\n✓ dt may be unnecessarily small"
-    
-    ax6.text(0.05, 0.95, stats_text, transform=ax6.transAxes,
-            fontsize=10, verticalalignment='top', family='monospace',
-            bbox=dict(boxstyle='round', facecolor=quality_color, alpha=0.9, edgecolor='black'))
-    
-    plt.suptitle(f'{solver_type} Problem: Numerical vs Analytical Solution',
-                fontsize=16, fontweight='bold', y=1.02)
-    
-    plt.tight_layout()
-    
+        ax_pos.semilogy(time, position_error[i] + 1e-17, styles[i % 4], color=colors[i], lw=1.5,
+                        label=f'body {i}')
+    ax_pos.set_xlabel('time')
+    ax_pos.set_title('Distance to the exact position')
+    ax_pos.legend(fontsize=8)
+
+    ax_energy.semilogy(time, energy_error + 1e-17, color='k', lw=1.5)
+    for limit, word in ENERGY_RATINGS[:-1]:
+        ax_energy.axhline(limit, color='0.6', lw=0.8, ls=':')
+        ax_energy.text(time[-1], limit, f' {word} below', fontsize=7, color='0.4', va='bottom', ha='right')
+    ax_energy.set_xlabel('time')
+    ax_energy.set_title(r'Relative energy error $|E(t) - E_0| / |E_0|$')
+
+    rating, quality = energy_rating(np.max(energy_error))
+    worst = int(np.argmax(position_error.max(axis=1)))
+    lines = [
+        solver_type,
+        f"dt = {dt:g}, {time_steps} steps, t = {time[-1]:.2f}",
+        "",
+        f"largest position error  {position_error.max():.1e}  (body {worst})",
+        f"final position error    {position_error[:, -1].max():.1e}",
+        f"largest energy error    {np.max(energy_error):.1e}",
+        f"mean energy error       {np.mean(energy_error):.1e}",
+        "",
+        f"rating {rating}: largest energy error",
+        f"{quality.split(' is ')[-1]}",
+    ]
+    if np.max(energy_error) > 1e-2:
+        lines.append(f"reduce dt (now {dt:g})")
+    ax_text.axis('off')
+    ax_text.text(0.02, 0.95, "\n".join(lines), va='top', family='monospace', fontsize=10,
+                 transform=ax_text.transAxes,
+                 bbox=dict(boxstyle='round', facecolor={"excellent": '#dff5df', "good": '#fff6d9',
+                                                        "acceptable": '#fde2d6', "poor": '#f9d0d0'}[rating],
+                           edgecolor='0.6'))
+
+    fig.suptitle(f'{solver_type}: simulation against the exact solution', fontweight='bold')
     if save_path:
         save_path = Path(save_path)
         save_path.parent.mkdir(parents=True, exist_ok=True)
-        plt.savefig(save_path, dpi=300, bbox_inches='tight')
-        print(f"  ✓ Error analysis saved to: {save_path}")
-    
+        fig.savefig(save_path, dpi=150)
+        print(f"  Error analysis saved to: {save_path}")
     if show:
         plt.show()
     else:
         plt.close(fig)
-    
     return fig
 
 
@@ -452,21 +377,12 @@ def plot_kepler_laws_verification(
     r_rel = positions[1, :, :] - positions[0, :, :]  # [3, time_steps]
     r_mag = np.linalg.norm(r_rel, axis=0)
     
-    # Calculate center of mass
-    total_mass = np.sum(masses)
-    cm_pos = (masses[0] * positions[0, :, :] + masses[1] * positions[1, :, :]) / total_mass
-    
     # ===== TOP LEFT: Kepler's 1st Law - Elliptical Orbits =====
     ax1 = fig.add_subplot(gs[0, 0])
     
-    # Plot relative orbit
+    # relative orbit of body 1 around body 0; its focus is the origin
     ax1.plot(r_rel[0, :], r_rel[1, :], 'b-', linewidth=2.5, label='Relative orbit', alpha=0.8)
-    
-    # Plot center of mass path
-    ax1.plot(cm_pos[0, :], cm_pos[1, :], 'g--', linewidth=1.5, label='Center of mass', alpha=0.7)
-    
-    # Mark foci (center of mass is one focus)
-    ax1.plot(cm_pos[0, 0], cm_pos[1, 0], 'r*', markersize=15, label='Focus (CM)')
+    ax1.plot(0.0, 0.0, 'r*', markersize=15, label='Focus (body 0)')
     
     # Calculate and mark periapsis and apoapsis
     r_max_idx = np.argmax(r_mag)
@@ -493,7 +409,7 @@ def plot_kepler_laws_verification(
         # Area of triangle formed by r(t-1), r(t), and focus (origin)
         r1 = r_rel[:, t-1]
         r2 = r_rel[:, t]
-        area = 0.5 * np.abs(np.cross(r1[:2], r2[:2]))  # Use only x,y components
+        area = 0.5 * abs(r1[0] * r2[1] - r1[1] * r2[0])  # x,y components only
         areas.append(area)
     
     areas = np.array(areas)
@@ -508,14 +424,6 @@ def plot_kepler_laws_verification(
     ax2.plot(time[1:], linear_fit, 'r--', linewidth=1.5, 
             label=f'Linear fit (slope = {coeffs[0]:.4f})')
     
-    # Add constant area intervals
-    n_intervals = 5
-    interval_time = time[-1] / n_intervals
-    for i in range(1, n_intervals + 1):
-        t_idx = int(i * interval_time / dt)
-        if t_idx < len(cumulative_area):
-            ax2.axvspan(0, time[t_idx], alpha=0.1, color='blue' if i % 2 else 'lightblue')
-    
     ax2.set_xlabel('Time', fontweight='bold')
     ax2.set_ylabel('Cumulative Area Swept', fontweight='bold')
     ax2.set_title('Kepler\'s 2nd Law: Equal Areas in Equal Times', fontweight='bold', fontsize=14)
@@ -525,70 +433,13 @@ def plot_kepler_laws_verification(
     # ===== BOTTOM LEFT: Kepler's 3rd Law - T² ∝ a³ =====
     ax3 = fig.add_subplot(gs[1, 0])
 
-    # Try multiple methods to find the orbital period
-    period = 0.0
-    period_found = False
+    mu = comparison_data.get('G', 1.0) * np.sum(masses)
+    v_rel = n_vars[1, 1] / masses[1] - n_vars[0, 1] / masses[0]
+    checks = kepler_checks(r_rel, v_rel, mu, dt)
+    period = checks["period"]
+    period_found = period is not None
 
-    # Method 1: Autocorrelation (most accurate)
-    try:
-        from scipy import signal
-        r_mag_centered = r_mag - np.mean(r_mag)
-        autocorr = signal.correlate(r_mag_centered, r_mag_centered, mode='same')
-        autocorr = autocorr[len(autocorr)//2:]  # Keep positive lags
-        
-        # Find peaks
-        peaks, properties = signal.find_peaks(autocorr, height=0.3*np.max(autocorr))
-        
-        if len(peaks) > 1:
-            period_steps = peaks[1]  # Second peak (first is at zero lag)
-            period = period_steps * dt
-            period_found = True
-            print(f"    Period detected via autocorrelation: {period:.3f}")
-    except Exception as e:
-        print(f"    Autocorrelation failed: {e}")
-
-    # Method 2: Count zero crossings (fallback)
-    if not period_found:
-        try:
-            # Find when radial distance returns to starting value
-            r_start = r_mag[0]
-            threshold = 0.1 * (np.max(r_mag) - np.min(r_mag))
-            
-            zero_crossings = []
-            for i in range(1, len(r_mag)):
-                if (r_mag[i-1] - r_start) * (r_mag[i] - r_start) < 0:
-                    zero_crossings.append(i)
-            
-            if len(zero_crossings) >= 2:
-                period_steps = zero_crossings[1] - zero_crossings[0]
-                period = period_steps * dt
-                period_found = True
-                print(f"    Period detected via zero crossings: {period:.3f}")
-        except Exception as e:
-            print(f"    Zero crossing method failed: {e}")
-
-    # Method 3: Use the time of the second peak in radial distance (simple fallback)
-    if not period_found:
-        try:
-            # Find peaks in radial distance
-            from scipy.signal import find_peaks
-            peaks, _ = find_peaks(r_mag, height=np.mean(r_mag))
-            if len(peaks) >= 2:
-                period_steps = peaks[1] - peaks[0]
-                period = period_steps * dt
-                period_found = True
-                print(f"    Period detected via distance peaks: {period:.3f}")
-        except Exception as e:
-            print(f"    Peak detection failed: {e}")
-
-    # If still no period found, estimate from simulation length
-    if not period_found:
-        # Use half the simulation time as a rough estimate
-        period = (time_steps * dt) / 2
-        print(f"    Warning: Using estimated period = {period:.3f}")
-
-    # Calculate semi-major axis
-    a = (np.max(r_mag) + np.min(r_mag)) / 2
+    a = checks["a"]
 
     # Theoretical relation: T² = (4π²/GM) * a³
     G_val = comparison_data.get('G', 1.0)
@@ -608,7 +459,7 @@ def plot_kepler_laws_verification(
                 label=f'T² = ({4*np.pi**2/(G_val*M):.2f})·a³')
         
         # Add text with values
-        error_pct = abs(period**2 - theoretical_T2) / theoretical_T2 * 100
+        error_pct = checks["law3"] * 100
         kepler_text = (f"Measured: a = {a:.3f}, T = {period:.3f}\n"
                     f"a³ = {a**3:.3f}, T² = {period**2:.3f}\n"
                     f"Theoretical T² = {theoretical_T2:.3f}\n"
@@ -625,8 +476,8 @@ def plot_kepler_laws_verification(
                 label=f'Theoretical: T² = ({4*np.pi**2/(G_val*M):.2f})·a³')
         
         # Show message
-        ax3.text(0.5, 0.5, "⚠️ Could not detect orbital period\n"
-                        "Try running simulation longer\n"
+        ax3.text(0.5, 0.5, "Fewer than two pericentre passages\n"
+                        "Run the simulation longer\n"
                         f"Estimated a³ = {a**3:.3f}",
                 ha='center', va='center', transform=ax3.transAxes,
                 fontsize=12, style='italic',
@@ -642,28 +493,11 @@ def plot_kepler_laws_verification(
     ax4 = fig.add_subplot(gs[1, 1])
     ax4.axis('off')
     
-    # Calculate orbital elements (same as before)
-    mu = comparison_data.get('G', 1.0) * np.sum(masses)
-    h_vec = np.cross(r_rel[:, 0], r_rel[:, 1])
-    h_mag = np.linalg.norm(h_vec)
-    
-    # Eccentricity vector
+    e_mag = checks["e"]
+    h_mag = checks["h"]
     r0 = r_rel[:, 0]
-    v0 = (n_vars[1, 1, :, 0] / masses[1] - n_vars[0, 1, :, 0] / masses[0])
-    e_vec = (np.cross(v0, h_vec) / mu) - (r0 / np.linalg.norm(r0))
-    e_mag = np.linalg.norm(e_vec)
-    
-    # Energy
-    v_mag = np.linalg.norm(v0)
-    r_mag0 = np.linalg.norm(r0)
-    E = v_mag**2 / 2 - mu / r_mag0
-    
-    # Semi-major axis
-    if abs(E) > 1e-12:
-        a = -mu / (2 * E)
-    else:
-        a = np.inf
-    
+    E = v_rel[:, 0] @ v_rel[:, 0] / 2 - mu / np.linalg.norm(r0)
+
     # Determine orbit type
     if e_mag < 0.01:
         orbit_type = "Circular"
@@ -681,8 +515,7 @@ def plot_kepler_laws_verification(
     
     # Create summary text - with conditional period display
     summary_text = (
-        f"ORBITAL ELEMENTS\n"
-        f"{'='*30}\n\n"
+        f"ORBITAL ELEMENTS\n\n"
         f"    Orbit Type: {orbit_type}\n"
         f"    Eccentricity (e): {e_mag:.6f}\n\n"
         f"    Semi-major axis (a): {a:.6f}\n"
@@ -701,9 +534,11 @@ def plot_kepler_laws_verification(
         f"   Apoapsis: {np.max(r_mag):.6f}\n"
     )
     
-    # Add verification status
-    if abs(e_mag - 0.5) < 0.01:
-        summary_text += f"\n✅ Kepler's laws verified!"
+    # pass / fail from the measured deviations
+    summary_text += "\nDeviation from Kepler (tolerance)\n"
+    for law, name in [("law1", "1st, conic"), ("law2", "2nd, areas"), ("law3", "3rd, T^2/a^3")]:
+        ok = checks[law] < KEPLER_TOLERANCE[law]
+        summary_text += f"   {name:13s} {checks[law]:.1e} ({KEPLER_TOLERANCE[law]:.0e}) {'pass' if ok else 'FAIL'}\n"
     
     ax4.text(0.1, 0.95, summary_text, transform=ax4.transAxes,
             fontsize=11, verticalalignment='top', family='monospace',
@@ -712,15 +547,15 @@ def plot_kepler_laws_verification(
 
     
     plt.suptitle('Kepler\'s Laws Verification - 2-Body Problem',
-                fontsize=18, fontweight='bold', y=1.02)
+                fontsize=16, fontweight='bold')
     
-    plt.tight_layout()
+    fig.tight_layout()
     
     if save_path:
         save_path = Path(save_path)
         save_path.parent.mkdir(parents=True, exist_ok=True)
-        plt.savefig(save_path, dpi=300, bbox_inches='tight')
-        print(f"  ✓ Kepler's laws verification saved to: {save_path}")
+        fig.savefig(save_path, dpi=150, bbox_inches='tight')
+        print(f"  Kepler's laws plot saved to: {save_path}")
     
     if show:
         plt.show()
@@ -764,7 +599,7 @@ def plot_error_comparison(
     set_publication_style()
     
     fig = plt.figure(figsize=figsize)
-    gs = GridSpec(2, 2, figure=fig, height_ratios=[1, 1.2],
+    gs = GridSpec(2, 2, figure=fig, height_ratios=[1, 0.65],
                   hspace=0.3, wspace=0.3)
     
     # Extract data
@@ -835,53 +670,34 @@ def plot_error_comparison(
         pos_better = "3-Body"
         pos_ratio = final_pos_2b / final_pos_3b
     
-    # Create comparison table
-    comparison_text = (
-        f"{'='*80}\n"
-        f"{'METRIC':<25} {'2-BODY':<25} {'3-BODY':<25}\n"
-        f"{'='*80}\n"
-        f"{'Final Energy Error':<25} {final_energy_2b:<25.2e} {final_energy_3b:<25.2e}\n"
-        f"{'Max Energy Error':<25} {max_energy_2b:<25.2e} {max_energy_3b:<25.2e}\n"
-        f"{'Final Position Error':<25} {final_pos_2b:<25.2e} {final_pos_3b:<25.2e}\n"
-        f"{'Max Position Error':<25} {max_pos_2b:<25.2e} {max_pos_3b:<25.2e}\n"
-        f"{'='*80}\n\n"
-        f"📊 ANALYSIS:\n"
-        f"• Energy conservation: {energy_better} is {energy_ratio:.1f}x better\n"
-        f"• Position accuracy: {pos_better} is {pos_ratio:.1f}x better\n\n"
-        f"💡 INSIGHTS:\n"
-    )
-    
-    # Add insights
-    if final_energy_3b / final_energy_2b > 100:
-        comparison_text += f"• 3-body problem is significantly harder to integrate accurately\n"
-        comparison_text += f"• This demonstrates the chaos in the 3-body system\n"
-    elif final_energy_3b / final_energy_2b > 10:
-        comparison_text += f"• 3-body shows moderate error growth vs 2-body\n"
-        comparison_text += f"• Expect divergence over longer time scales\n"
-    else:
-        comparison_text += f"• Both systems show similar error characteristics\n"
-        comparison_text += f"• Integrator performs well for both cases\n"
-    
-    if max_pos_3b / max_pos_2b > 100:
-        comparison_text += f"• Position errors in 3-body are much larger\n"
-        comparison_text += f"• Close encounters may be causing instability\n"
-    
-    comparison_text += f"\n✅ Verification complete: Integrator validated against both exact solutions"
-    
-    ax3.text(0.5, 0.5, comparison_text, transform=ax3.transAxes,
-            fontsize=11, ha='center', va='center', family='monospace',
-            bbox=dict(boxstyle='round', facecolor='#F5F5F5', alpha=0.9, edgecolor='black'))
+    # comparison table
+    ax3.axis('off')
+    rows = [["final energy error", f"{final_energy_2b:.1e}", f"{final_energy_3b:.1e}"],
+            ["largest energy error", f"{max_energy_2b:.1e}", f"{max_energy_3b:.1e}"],
+            ["final position error", f"{final_pos_2b:.1e}", f"{final_pos_3b:.1e}"],
+            ["largest position error", f"{max_pos_2b:.1e}", f"{max_pos_3b:.1e}"],
+            ["energy rating", energy_rating(max_energy_2b)[0], energy_rating(max_energy_3b)[0]]]
+    table = ax3.table(cellText=rows, colLabels=["", "2-body", "3-body"], loc="upper center",
+                      cellLoc="center", colWidths=[0.3, 0.2, 0.2])
+    table.auto_set_font_size(False)
+    table.set_fontsize(11)
+    table.scale(1, 1.6)
+    ax3.text(0.5, 0.02,
+             f"Energy error |E(t) - E0| / |E0|, position error = distance to the exact solution. "
+             f"At the same dt the {energy_better} run has the {energy_ratio:.0f}x smaller final energy error;\n"
+             "a larger error at the same dt usually means a closer approach between bodies.",
+             transform=ax3.transAxes, ha='center', va='bottom', fontsize=10)
     
     plt.suptitle('2-Body vs 3-Body: Numerical Error Comparison',
-                fontsize=16, fontweight='bold', y=1.02)
+                fontsize=16, fontweight='bold')
     
-    plt.tight_layout()
+    fig.tight_layout()
     
     if save_path:
         save_path = Path(save_path)
         save_path.parent.mkdir(parents=True, exist_ok=True)
-        plt.savefig(save_path, dpi=300, bbox_inches='tight')
-        print(f"  ✓ Error comparison saved to: {save_path}")
+        fig.savefig(save_path, dpi=150, bbox_inches='tight')
+        print(f"  Error comparison saved to: {save_path}")
     
     if show:
         plt.show()
@@ -943,7 +759,7 @@ def plot_error_convergence(
     dt_ref = np.array([min(dt_array), max(dt_array)])
     error_ref = error_array[0] * (dt_ref / dt_array[0]) ** expected_order
     ax.loglog(dt_ref, error_ref, 'r--', linewidth=2,
-             label=f'{expected_order}nd order reference')
+             label=f'slope {expected_order:g} (expected)')
     
     # Calculate observed order
     observed_order = np.polyfit(np.log(dt_array), np.log(error_array), 1)[0]
@@ -955,31 +771,32 @@ def plot_error_convergence(
     ax.legend(loc='best', fontsize=11)
     
     # Add annotation
+    # slope of log(error) against log(dt); halving dt should divide the error by 2^order
     if abs(observed_order - expected_order) < 0.2:
-        quality = "✓ Achieved expected order!"
+        quality = "matches the expected order (within 0.2)"
         color = '#90EE90'
     elif observed_order > expected_order * 0.8:
-        quality = "⚠ Near expected order"
+        quality = "close to, but not within 0.2 of, the expected order"
         color = '#FFF2CC'
     else:
-        quality = "✗ Below expected order"
+        quality = "below the expected order"
         color = '#FFCCCC'
     
     text = (f"Expected order: {expected_order}\n"
             f"Observed order: {observed_order:.2f}\n"
             f"{quality}")
     
-    ax.text(0.98, 0.98, text, transform=ax.transAxes,
-            fontsize=12, va='top', ha='right',
+    ax.text(0.98, 0.03, text, transform=ax.transAxes,
+            fontsize=12, va='bottom', ha='right',
             bbox=dict(boxstyle='round', facecolor=color, alpha=0.8, edgecolor='black'))
     
-    plt.tight_layout()
+    fig.tight_layout()
     
     if save_path:
         save_path = Path(save_path)
         save_path.parent.mkdir(parents=True, exist_ok=True)
-        plt.savefig(save_path, dpi=300, bbox_inches='tight')
-        print(f"  ✓ Convergence plot saved to: {save_path}")
+        fig.savefig(save_path, dpi=150, bbox_inches='tight')
+        print(f"  Convergence plot saved to: {save_path}")
     
     if show:
         plt.show()

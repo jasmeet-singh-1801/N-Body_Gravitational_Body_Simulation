@@ -105,7 +105,6 @@ class TwoBodySolution():
         e = (vxh / miu_gp) - (r / np.linalg.norm(r))
         e_mag = np.linalg.norm(e)
         normed_e = e / e_mag
-        print(f"Value of e = {e_mag}")
 
         # Calculating a vector perpendicular to both h and e
         k = np.cross(normed_h, normed_e)
@@ -117,8 +116,8 @@ class TwoBodySolution():
 
         # ----- 3. PROPAGATING THE POSITION VECTOR THROUGH TIME -----
 
-        # Creating an array of time points
-        t_set = np.linspace(0, time_steps * dt, time_steps + 1)
+        # t = k * dt for the time_steps columns of vars_, like the integrators
+        t_set = np.arange(time_steps) * dt
 
         # Define a function for calculating and storing propagated position and velocity vectors
 

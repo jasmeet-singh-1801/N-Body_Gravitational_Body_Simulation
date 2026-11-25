@@ -18,5 +18,5 @@ __all__ = [
     'plot_kepler_laws_verification',
     'plot_error_comparison',
     'plot_error_convergence',
-    'plot_comparison_animation_frames'
+    'TwoBodySolution',
 ]

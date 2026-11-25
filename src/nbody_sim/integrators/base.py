@@ -1,5 +1,8 @@
 from abc import ABC, abstractmethod
+
+import numpy as np
 from tqdm import tqdm
+
 from nbody_sim.config import SHOW_PROGRESS_BAR
 
 
@@ -30,9 +33,13 @@ class Integrator(ABC):
         """
         pass
 
-    def run(self, n_vars, masses, time_steps, dt, show_progress=SHOW_PROGRESS_BAR, **kwargs):
+    def run(self, n_vars, masses, time_steps, dt, show_progress=SHOW_PROGRESS_BAR, frozen_bodies=None,
+            save_every=1, **kwargs):
         """
         Run the integrator for multiple time steps.
+        frozen_bodies: indices of bodies that keep their initial state; they still attract the others.
+        save_every: integrate save_every steps of size dt between two stored columns of n_vars,
+            so n_vars covers time_steps - 1 saved intervals of length save_every * dt.
         """
         if self.force_calculator is None:
             raise RuntimeError(
@@ -45,8 +52,29 @@ class Integrator(ABC):
         if masses.ndim == 1:
             masses = masses.reshape(-1, 1)
 
-        self._cache = None
-        for t in iterator:
-            self.step(n_vars, masses, t, dt, self.force_calculator, **kwargs)
+        frozen = list(frozen_bodies) if frozen_bodies else []
+        kernel = self.force_calculator
+        if frozen:
+            # zero acceleration as well, so verlet's force reuse still matches positions
+            def kernel(positions, masses, **kw):
+                accel = self.force_calculator(positions, masses, **kw)
+                accel[frozen] = 0.0
+                return accel
 
+        self._cache = None
+        if save_every == 1:
+            for t in iterator:
+                self.step(n_vars, masses, t, dt, kernel, **kwargs)
+                n_vars[frozen, :, :, t + 1] = n_vars[frozen, :, :, t]
+            return n_vars
+
+        # small work array, only every save_every-th state is stored
+        work = np.empty(n_vars.shape[:3] + (2,))
+        work[..., 0] = n_vars[..., 0]
+        for t in iterator:
+            for _ in range(save_every):
+                self.step(work, masses, 0, dt, kernel, **kwargs)
+                work[frozen, :, :, 1] = work[frozen, :, :, 0]
+                work[..., 0] = work[..., 1]
+            n_vars[..., t + 1] = work[..., 0]
         return n_vars

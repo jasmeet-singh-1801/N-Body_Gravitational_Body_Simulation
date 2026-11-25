@@ -7,7 +7,7 @@ This script validates the numerical integrator against analytical solutions:
 - 3-Body: Euler collinear configuration
 - 3-Body: Lagrange equilateral configuration
 
-All plots are saved with professional styling in outputs/validation/
+All plots are saved in outputs/validation/
 
 Usage:
     python scripts/run_validation.py              # Run all validations
@@ -29,6 +29,7 @@ from nbody_sim.analytics.error_analysis import (
     plot_kepler_laws_verification,
     plot_error_comparison,
     plot_error_convergence,
+    energy_rating,
 )
 
 
@@ -50,18 +51,12 @@ class ValidationConfig:
         'BOLD': '\033[1m'
     }
     
-    # Emoji indicators
-    EMOJI = {
-        'SUCCESS': '✅',
-        'FAIL': '❌',
-        'WARNING': '⚠️ ',
-        'INFO': '📌',
-        'TIME': '⏱️',
-        'PLOT': '📊',
-        'ROCKET': '🚀',
-        'STAR': '🌟',
-        'CHECK': '✔️',
-        'CROSS': '✖️'
+    # plain-text tags in front of messages
+    TAGS = {
+        'SUCCESS': '[ok]  ',
+        'FAIL': '[FAIL]',
+        'WARNING': '[warn]',
+        'INFO': '[info]',
     }
 
 
@@ -76,17 +71,17 @@ def print_header(text: str):
 
 def print_success(text: str):
     """Print success message."""
-    print(f"  {ValidationConfig.EMOJI['SUCCESS']} {text}")
+    print(f"  {ValidationConfig.TAGS['SUCCESS']} {text}")
 
 
 def print_warning(text: str):
     """Print warning message."""
-    print(f"  {ValidationConfig.EMOJI['WARNING']} {ValidationConfig.COLORS['YELLOW']}{text}{ValidationConfig.COLORS['END']}")
+    print(f"  {ValidationConfig.TAGS['WARNING']} {ValidationConfig.COLORS['YELLOW']}{text}{ValidationConfig.COLORS['END']}")
 
 
 def print_info(text: str):
     """Print info message."""
-    print(f"  {ValidationConfig.EMOJI['INFO']} {text}")
+    print(f"  {ValidationConfig.TAGS['INFO']} {text}")
 
 
 def print_progress(current: int, total: int, text: str):
@@ -366,13 +361,14 @@ def run_convergence_study_2body(
     
     start_time = time.time()
     
-    # Test different dt values
+    # same total time for every dt. dt >= 0.02 does not resolve the pericentre
+    # passage (r = 0.1, v = 6) and destroys the orbit, so no order can be measured there
+    t_total = 10.0
     if quick:
-        dt_values = [0.1, 0.05, 0.01]
-        time_steps_list = [100, 200, 500]
+        dt_values = [0.01, 0.005, 0.0025]
     else:
-        dt_values = [0.1, 0.05, 0.02, 0.01, 0.005, 0.002]
-        time_steps_list = [100, 200, 500, 1000, 2000, 5000]
+        dt_values = [0.01, 0.005, 0.0025, 0.00125, 0.000625]
+    time_steps_list = [round(t_total / dt) + 1 for dt in dt_values]
     
     errors = []
     total = len(dt_values)
@@ -413,7 +409,10 @@ def run_convergence_study_2body(
         show=show_plots
     )
     
-    print_success(f"Observed order of accuracy: {observed_order:.2f} (expected 2.0)")
+    if abs(observed_order - 2.0) < 0.2:
+        print_success(f"Observed order of accuracy: {observed_order:.2f} (expected 2.0)")
+    else:
+        print_warning(f"Observed order of accuracy: {observed_order:.2f}, expected 2.0")
     
     elapsed = time.time() - start_time
     print_success(f"Convergence study completed in {elapsed:.2f} seconds")
@@ -453,18 +452,18 @@ def print_summary(
     show_plots: bool
 ):
     """
-    Print a beautiful summary of validation results.
+    Print a summary of the validation results.
     """
     print_header("VALIDATION SUMMARY")
     
     # Time info
-    print(f"{ValidationConfig.EMOJI['TIME']}  Total time: {elapsed_time:.2f} seconds")
+    print(f"  Total time: {elapsed_time:.2f} seconds")
     print(f"  Quick mode: {'Yes' if quick else 'No'}")
     print(f"  Plots displayed: {'Yes' if show_plots else 'No'}")
     print()
     
     # Files generated
-    print(f"{ValidationConfig.EMOJI['PLOT']}  Files saved to: {output_dir.absolute()}")
+    print(f"  Files saved to: {output_dir.absolute()}")
     print("\n  Generated plots:")
     
     files = [
@@ -479,61 +478,19 @@ def print_summary(
     for file in files:
         file_path = output_dir / file
         if file_path.exists():
-            print(f"    {ValidationConfig.EMOJI['CHECK']} {file}")
+            print(f"    written      {file}")
         else:
-            print(f"    {ValidationConfig.EMOJI['CROSS']} {file} (not generated)")
+            print(f"    not written  {file}")
     
     print()
     
-    # Quality assessment
-    print(f"{ValidationConfig.EMOJI['STAR']}  Quality Assessment:")
-    
-    if 'two_body' in results:
-        two_body_data = results['two_body']
-        energy_error = np.mean(two_body_data['energy_error'])
-        
-        if energy_error < 1e-6:
-            status = f"{ValidationConfig.EMOJI['SUCCESS']} Excellent"
-        elif energy_error < 1e-4:
-            status = f"{ValidationConfig.EMOJI['SUCCESS']} Good"
-        elif energy_error < 1e-2:
-            status = f"{ValidationConfig.EMOJI['WARNING']} Acceptable"
-        else:
-            status = f"{ValidationConfig.EMOJI['FAIL']} Needs improvement"
-        
-        print(f"    2-Body: {status} (energy error: {energy_error:.2e})")
-    
-    if 'euler' in results:
-        euler_data = results['euler']
-        energy_error = np.mean(euler_data['energy_error'])
-        
-        if energy_error < 1e-6:
-            status = f"{ValidationConfig.EMOJI['SUCCESS']} Excellent"
-        elif energy_error < 1e-4:
-            status = f"{ValidationConfig.EMOJI['SUCCESS']} Good"
-        elif energy_error < 1e-2:
-            status = f"{ValidationConfig.EMOJI['WARNING']} Acceptable"
-        else:
-            status = f"{ValidationConfig.EMOJI['FAIL']} Needs improvement"
-        
-        print(f"    Euler 3-Body: {status} (energy error: {energy_error:.2e})")
-    
-    if 'lagrange' in results:
-        lagrange_data = results['lagrange']
-        energy_error = np.mean(lagrange_data['energy_error'])
-        
-        if energy_error < 1e-6:
-            status = f"{ValidationConfig.EMOJI['SUCCESS']} Excellent"
-        elif energy_error < 1e-4:
-            status = f"{ValidationConfig.EMOJI['SUCCESS']} Good"
-        elif energy_error < 1e-2:
-            status = f"{ValidationConfig.EMOJI['WARNING']} Acceptable"
-        else:
-            status = f"{ValidationConfig.EMOJI['FAIL']} Needs improvement"
-        
-        print(f"    Lagrange 3-Body: {status} (energy error: {energy_error:.2e})")
-    
-    print(f"\n{ValidationConfig.EMOJI['ROCKET']}  Validation complete!")
+    # rating from the mean relative energy error |E(t) - E0| / |E0|
+    print("  Energy conservation (mean relative energy error over the run):")
+    for key, name in [('two_body', '2-body Kepler'), ('euler', 'Euler 3-body'), ('lagrange', 'Lagrange 3-body')]:
+        if key in results:
+            print(f"    {name:16s} {energy_rating(np.mean(results[key]['energy_error']))[1]}")
+
+    print("\n  Validation complete.")
 
 
 # ============================================================================
@@ -585,12 +542,12 @@ Examples:
     dt = args.dt
     show_plots = not args.no_show
     
-    print(f"\n{ValidationConfig.EMOJI['INFO']}  Configuration:")
-    print(f"    • Time steps: {time_steps}")
-    print(f"    • dt: {dt}")
-    print(f"    • Output directory: {output_dir}")
-    print(f"    • Quick mode: {'Yes' if args.quick else 'No'}")
-    print(f"    • Show plots: {'Yes' if show_plots else 'No'}")
+    print(f"\n{ValidationConfig.TAGS['INFO']} Configuration:")
+    print(f"    Time steps: {time_steps}")
+    print(f"    dt: {dt}")
+    print(f"    Output directory: {output_dir}")
+    print(f"    Quick mode: {'Yes' if args.quick else 'No'}")
+    print(f"    Show plots: {'Yes' if show_plots else 'No'}")
     
     start_time = time.time()
     results = {}
@@ -631,9 +588,9 @@ Examples:
         print_summary(results, output_dir, elapsed_time, args.quick, show_plots)
         
     except KeyboardInterrupt:
-        print(f"\n{ValidationConfig.EMOJI['WARNING']} Validation interrupted by user")
+        print(f"\n{ValidationConfig.TAGS['WARNING']} Validation interrupted by user")
     except Exception as e:
-        print(f"\n{ValidationConfig.EMOJI['FAIL']} Error during validation: {e}")
+        print(f"\n{ValidationConfig.TAGS['FAIL']} Error during validation: {e}")
         import traceback
         traceback.print_exc()
         return 1

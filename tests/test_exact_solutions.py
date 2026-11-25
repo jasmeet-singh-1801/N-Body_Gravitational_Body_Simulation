@@ -60,8 +60,8 @@ class TestExactSolutions:
         m = np.array(masses)
         time_steps = integrator_args["time_steps"]
 
-        # the analytic solver fills time_steps + 1 columns and writes into its input
-        initial = np.zeros((2, 2, 3, time_steps + 1))
+        # the analytic solver writes into its input
+        initial = np.zeros((2, 2, 3, time_steps))
         initial[:, 0, :, 0] = positions
         initial[:, 1, :, 0] = momenta
 
@@ -72,8 +72,7 @@ class TestExactSolutions:
             mass=m,
         )
 
-        sim_args = {**integrator_args, "time_steps": time_steps + 1}
-        n_vars_sim = integrator(initial.copy(), m, **sim_args)
+        n_vars_sim = integrator(initial.copy(), m, **integrator_args)
 
         pos_sim = n_vars_sim[:, 0, :, -1]
         pos_truth = n_vars_truth[:, 0, :, -1]

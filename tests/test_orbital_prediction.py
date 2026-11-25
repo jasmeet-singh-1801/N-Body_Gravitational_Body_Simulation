@@ -1,6 +1,30 @@
-import numpy as np
 from datetime import datetime, timedelta
-from nbody_sim.jpl_data import fetch_body, build_scenario_jpl, AU
+
+import numpy as np
+import pytest
+
+from nbody_sim.jpl_data import AU, build_scenario_jpl, fetch_body
+from nbody_sim.simulation import symplectic_euler_integrator, velocity_verlet_integrator
+
+# downloads from JPL Horizons
+pytestmark = pytest.mark.network
+
+# JPL positions are relative to the Sun, the simulation runs in the centre-of-mass frame,
+# so planets are compared relative to the Sun. Tolerances (AU) are about 10x the measured errors.
+# Sun + one planet misses the other bodies, e.g. the Moon's pull on Earth (~30000 km in 30 days).
+TOL = {
+    "earth": {velocity_verlet_integrator: 2e-3, symplectic_euler_integrator: 5e-2},
+    "mars": {velocity_verlet_integrator: 2e-4, symplectic_euler_integrator: 5e-2},
+    "jupiter": {velocity_verlet_integrator: 2e-3, symplectic_euler_integrator: 1e-2},
+    "inner": {velocity_verlet_integrator: 5e-3, symplectic_euler_integrator: 0.3},
+}
+
+
+def error_au(sim_positions, actual_positions, i):
+    """Distance in AU between simulated and JPL position of body i, both relative to body 0 (Sun)."""
+    sim = sim_positions[i] - sim_positions[0]
+    actual = np.asarray(actual_positions[i]) - np.asarray(actual_positions[0])
+    return np.linalg.norm(sim - actual) / AU
 
 def fetch_jpl_position(body_name, epoch_iso):
     """Helper to fetch position of a body at a given time."""
@@ -56,7 +80,7 @@ class TestOrbitalPrediction:
         # Get actual final position from JPL
         end_date = datetime.fromisoformat(start_epoch) + timedelta(days=n_days)
         end_epoch = end_date.strftime("%Y-%m-%dT%H:%M:%S")
-        actual_final_pos = fetch_jpl_position("earth", end_epoch)
+        actual = [fetch_jpl_position(b, end_epoch) for b in ["sun", "earth"]]
         
         # Run simulation
         bodies = ["sun", "earth"]
@@ -70,15 +94,8 @@ class TestOrbitalPrediction:
             integrator, bodies, start_epoch, n_days, dt_days, jpl_args
         )
         
-        earth_sim_pos = n_vars_out[1, 0, :, -1]  # Earth is index 1
-        
-        # Calculate position error
-        position_error = np.linalg.norm(earth_sim_pos - actual_final_pos)
-        position_error_au = position_error / AU
-        
-        # Earth should be within ~0.01 AU (~1.5 million km) after 30 days
-        assert position_error_au < 0.01, \
-            f"Earth position error too large: {position_error_au:.6f} AU ({position_error/1e6:.1f} km)"
+        position_error_au = error_au(n_vars_out[:, 0, :, -1], actual, 1)
+        assert position_error_au < TOL["earth"][integrator], f"earth error {position_error_au:.2e} AU"
     
     def test_mars_orbit_60_days(self, integrator, integrator_args):
         """Test Mars orbit prediction over 60 days."""
@@ -88,7 +105,7 @@ class TestOrbitalPrediction:
         
         end_date = datetime.fromisoformat(start_epoch) + timedelta(days=n_days)
         end_epoch = end_date.strftime("%Y-%m-%dT%H:%M:%S")
-        actual_final_pos = fetch_jpl_position("mars", end_epoch)
+        actual = [fetch_jpl_position(b, end_epoch) for b in ["sun", "mars"]]
         
         # Run simulation
         bodies = ["sun", "mars"]
@@ -102,14 +119,8 @@ class TestOrbitalPrediction:
             integrator, bodies, start_epoch, n_days, dt_days, jpl_args
         )
         
-        mars_sim_pos = n_vars_out[1, 0, :, -1]
-        
-        position_error = np.linalg.norm(mars_sim_pos - actual_final_pos)
-        position_error_au = position_error / AU
-        
-        # Mars orbits more slowly, should be fairly accurate
-        assert position_error_au < 0.02, \
-            f"Mars position error too large: {position_error_au:.6f} AU ({position_error/1e6:.1f} km)"
+        position_error_au = error_au(n_vars_out[:, 0, :, -1], actual, 1)
+        assert position_error_au < TOL["mars"][integrator], f"mars error {position_error_au:.2e} AU"
     
     def test_jupiter_orbit_180_days(self, integrator, integrator_args):
         """Test Jupiter orbit over 180 days."""
@@ -119,7 +130,7 @@ class TestOrbitalPrediction:
         
         end_date = datetime.fromisoformat(start_epoch) + timedelta(days=n_days)
         end_epoch = end_date.strftime("%Y-%m-%dT%H:%M:%S")
-        actual_final_pos = fetch_jpl_position("jupiter", end_epoch)
+        actual = [fetch_jpl_position(b, end_epoch) for b in ["sun", "jupiter"]]
         
         # Run simulation
         bodies = ["sun", "jupiter"]
@@ -133,14 +144,8 @@ class TestOrbitalPrediction:
             integrator, bodies, start_epoch, n_days, dt_days, jpl_args
         )
         
-        jupiter_sim_pos = n_vars_out[1, 0, :, -1]
-        
-        position_error = np.linalg.norm(jupiter_sim_pos - actual_final_pos)
-        position_error_au = position_error / AU
-        
-        # Jupiter is farther out, allow larger error
-        assert position_error_au < 0.15, \
-            f"Jupiter position error too large: {position_error_au:.6f} AU ({position_error/1e6:.1f} km)"
+        position_error_au = error_au(n_vars_out[:, 0, :, -1], actual, 1)
+        assert position_error_au < TOL["jupiter"][integrator], f"jupiter error {position_error_au:.2e} AU"
     
     def test_inner_solar_system_30_days(self, integrator, integrator_args):
         """Test multi-body inner solar system over 30 days."""
@@ -172,12 +177,11 @@ class TestOrbitalPrediction:
         )
         
         simulated_positions = n_vars_out[:, 0, :, -1]
+        tol = TOL["inner"][integrator]
         
         # Check each planet (skip sun at index 0)
         for i, body in enumerate(bodies[1:], start=1):
-            error = np.linalg.norm(simulated_positions[i] - actual_positions[i])
-            error_au = error / AU
+            error_au_i = error_au(simulated_positions, actual_positions, i)
             
             # Allow larger errors for multi-body (gravitational perturbations)
-            assert error_au < 0.05, \
-                f"{body} position error too large: {error_au:.6f} AU ({error/1e6:.1f} km)"
+            assert error_au_i < tol, f"{body} error {error_au_i:.2e} AU"

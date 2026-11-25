@@ -49,12 +49,19 @@ def consult_scenario(
                 continue
 
             sc = scenarios[scenario_name]
+            if "generate" in sc:
+                # initial data built from generator settings, e.g. a large galaxy
+                from nbody_sim.galaxy import generate_galaxy_disk_scenario
+                settings = {k: v for k, v in sc["generate"].items() if k != "function"}
+                sc = {**generate_galaxy_disk_scenario(**settings), **{k: v for k, v in sc.items() if k != "generate"}}
             n_bodies = int(sc["number_of_bodies"])
             n_mass = np.array(sc["masses"], dtype=float)
             positions = np.array(sc["initial_positions"], dtype=float)
             momenta = np.array(sc["initial_momenta"], dtype=float)
 
             integrator_args = dict(sc.get("integrator_args", config.DEFAULT_INTEGRATOR_ARGS))
+            if "frozen_bodies" in sc:
+                integrator_args["frozen_bodies"] = sc["frozen_bodies"]
             time_steps = integrator_args.get("time_steps", time_steps)
             integrator_args.pop("time_steps", None)
 
@@ -73,14 +80,71 @@ def consult_scenario(
     raise ValueError(msg + (f". Last error: {last_err}" if last_err else ""))
 
 
-def body_names(scenario_name):
-    """Body names stored with a scenario (JPL data), or None."""
+def _scenario_field(scenario_name, field):
     for path in sorted(config.ASSETS_DIR.glob("*.json")):
         with open(path, "r", encoding="utf-8") as f:
             sc = json.load(f).get("scenarios", {}).get(scenario_name)
         if sc is not None:
-            return sc.get("body_names")
+            return sc.get(field)
     return None
+
+
+def body_names(scenario_name):
+    """Body names stored with a scenario (JPL data), or None."""
+    return _scenario_field(scenario_name, "body_names")
+
+
+def recommended_force_calculator(scenario_name):
+    """Force calculator a scenario asks for (e.g. barnes-hut for large galaxies), or None."""
+    return _scenario_field(scenario_name, "force_calculator")
+
+
+GROUP_TITLES = {
+    "initial_scenarios": "Few-body orbits",
+    "special_three_body_scenarios": "Three-body problems with analytic solutions",
+    "galaxy_disk_scenario": "Galaxy",
+    "jpl_data": "Solar system from JPL Horizons",
+}
+
+
+def scenario_summaries():
+    """
+    One dict per scenario for listing: group title, name, number of bodies,
+    simulated time and short notes (period, softening, fixed bodies, epoch, note).
+    """
+    rows = []
+    for path in sorted(config.ASSETS_DIR.glob("*.json")):
+        group = next((title for key, title in GROUP_TITLES.items() if path.stem.startswith(key)), path.stem)
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f).get("scenarios", {})
+        for name, sc in data.items():
+            args = {**config.DEFAULT_INTEGRATOR_ARGS, **sc.get("integrator_args", {})}
+            t_end = (args["time_steps"] - 1) * args["dt"] * args.get("save_every", 1)
+            notes = []
+            if "period" in sc:
+                notes.append(f"one period ({sc['period']})")
+            if args.get("softening"):
+                notes.append(f"softening {args['softening']:g}")
+            if "frozen_bodies" in sc:
+                notes.append(f"fixed bodies {sc['frozen_bodies']}")
+            if "force_calculator" in sc:
+                notes.append(f"uses {sc['force_calculator']}")
+            if "generate" in sc:
+                notes.append("generated on loading")
+            if "length_scale" in sc:
+                # model time unit is sqrt(L^3 / (G M)) seconds
+                unit = np.sqrt(sc["length_scale"] ** 3 / (config.GRAVITATIONAL_CONSTANT * sc["mass_scale"]))
+                notes.append(f"{t_end * unit / (365.25 * config.DAY):.1f} years")
+            if "epoch" in sc:
+                notes.append(f"from {sc['epoch']}")
+            if "note" in sc:
+                notes.append(sc["note"])
+            rows.append({"group": group, "name": name, "bodies": int(sc["number_of_bodies"]),
+                         "t_end": t_end, "notes": ", ".join(notes)})
+    rows.append({"group": "Generated", "name": "random", "bodies": 10,
+                 "t_end": (config.DEFAULT_INTEGRATOR_ARGS["time_steps"] - 1) * config.DEFAULT_INTEGRATOR_ARGS["dt"],
+                 "notes": "random positions and velocities around a heavy central body"})
+    return rows
 
 
 def list_scenarios():

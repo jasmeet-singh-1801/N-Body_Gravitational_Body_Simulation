@@ -1,7 +1,7 @@
 from typing import Dict, Type
 from .base import Integrator
 from .core import VelocityVerlet, SymplecticEuler, ExplicitEuler
-from .force_calculators import vectorized, loop_based, p3m
+from .force_calculators import vectorized, loop_based, p3m, barnes_hut
 
 try:
     from .force_calculators import numba_jit
@@ -42,6 +42,7 @@ class ForceCalculatorRegistry:
         'vectorized': vectorized.calculate_forces,
         'loop-based': loop_based.calculate_forces,
         'p3m': p3m.calculate_forces,
+        'barnes-hut': barnes_hut.calculate_forces,
     }
 
     if NUMBA_AVAILABLE:

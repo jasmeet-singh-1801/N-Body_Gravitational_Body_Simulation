@@ -3,6 +3,11 @@ import numpy as np
 
 from nbody_sim.simulation import symplectic_euler_integrator, velocity_verlet_integrator
 
+def pytest_configure(config):
+    # also registered in pyproject.toml, repeated here for runs started outside the repository
+    config.addinivalue_line("markers", "network: needs internet access (JPL Horizons)")
+
+
 @pytest.fixture(params=[velocity_verlet_integrator, symplectic_euler_integrator])
 def integrator(request):
     return request.param

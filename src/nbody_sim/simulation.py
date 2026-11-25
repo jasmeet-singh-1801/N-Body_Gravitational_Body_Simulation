@@ -1,4 +1,6 @@
 import numpy as np
+from numba import njit
+
 from nbody_sim import config
 from nbody_sim.config import FORCE_CALCULATOR
 from nbody_sim.integrators import (
@@ -12,19 +14,24 @@ from nbody_sim.integrators import (
 # --------------------------------------------------------
 
 INTEGRATORS = {
-    "explicit-euler": {
-        "func": lambda *args, **kwargs: explicit_euler_integrator(*args, **kwargs),
-        "name": "Explicit Euler"
-    },
-    "symplectic-euler": {
-        "func": lambda *args, **kwargs: symplectic_euler_integrator(*args, **kwargs),
-        "name": "Symplectic Euler"
-    },
-    "velocity-verlet": {
-        "func": lambda *args, **kwargs: velocity_verlet_integrator(*args, **kwargs),
-        "name": "Velocity Verlet"
-    }
+    "explicit-euler": {"func": explicit_euler_integrator, "name": "Explicit Euler"},
+    "symplectic-euler": {"func": symplectic_euler_integrator, "name": "Symplectic Euler"},
+    "velocity-verlet": {"func": velocity_verlet_integrator, "name": "Velocity Verlet"},
 }
+
+@njit(cache=True)
+def _potential_energy(pos, m, G, softening):
+    """Exact softened potential energy, sum over all pairs."""
+    total = 0.0
+    eps2 = softening * softening
+    for i in range(pos.shape[0]):
+        for j in range(i + 1, pos.shape[0]):
+            dx = pos[i, 0] - pos[j, 0]
+            dy = pos[i, 1] - pos[j, 1]
+            dz = pos[i, 2] - pos[j, 2]
+            total -= G * m[i] * m[j] / np.sqrt(dx * dx + dy * dy + dz * dz + eps2)
+    return total
+
 
 # Calculate the Hamiltonian of the System
 def total_energy(n_vars, n_mass, time_steps, G=1, softening=0.0):
@@ -37,6 +44,10 @@ def total_energy(n_vars, n_mass, time_steps, G=1, softening=0.0):
         kinetic_energy[t] = 0.5 * np.sum(np.sum(p**2, axis=1) / n_mass[:, 0])
 
         pos = n_vars[:, 0, :, t]  # (N, 3)
+        if len(pos) > 500:
+            # pairwise loop without the (N, N, 3) array, 600 MB at N = 5000
+            potential_energy[t] = _potential_energy(np.ascontiguousarray(pos), n_mass[:, 0], G, softening)
+            continue
         diff = pos[:, np.newaxis, :] - pos[np.newaxis, :, :]  # (N, N, 3)
         dist = np.linalg.norm(diff, axis=-1)  # (N, N)
 
@@ -50,7 +61,7 @@ def total_energy(n_vars, n_mass, time_steps, G=1, softening=0.0):
     return hamiltonian, kinetic_energy, potential_energy
 
 
-def calculate_jacobian_determinant_in_time(integrator_func, n_bodies, time_steps, dt, initial_state=None, masses=None, G=1.0, perturbation=1e-5, tolerance=1e-12, force_calculator=FORCE_CALCULATOR, softening=0.0, central=True):
+def calculate_jacobian_determinant_in_time(integrator_func, n_bodies, time_steps, dt, initial_state=None, masses=None, G=1.0, perturbation=1e-5, tolerance=1e-12, force_calculator=FORCE_CALCULATOR, softening=0.0, central=True, frozen_bodies=None, save_every=1):
     """
     det of the one-step Jacobian d(x_{t+1})/d(x_t) along the trajectory, by finite differences.
     The product over all steps is the change of phase-space volume (1 for symplectic integrators).
@@ -85,7 +96,8 @@ def calculate_jacobian_determinant_in_time(integrator_func, n_bodies, time_steps
         nv[..., 0] = states.reshape(len(states), n_bodies, 2, 3)
         return np.array([
             integrator_func(nv[b], m, 2, dt=dt, G=G, show_progress=False, tolerance=tolerance,
-                            force_calculator=force_calculator, softening=softening)[..., 1].ravel()
+                            force_calculator=force_calculator, softening=softening,
+                            frozen_bodies=frozen_bodies, save_every=save_every)[..., 1].ravel()
             for b in range(len(states))
         ])
 
@@ -117,6 +129,8 @@ def propagate_state(
     skip_jacobian: bool = False,
     is_perturbed: bool = False,
     softening: float = 0.0,
+    frozen_bodies: list | None = None,
+    save_every: int = 1,
     integrator_name: str | None = None,
     force_calculator: str | None = None,
     scenario: str | None = None,
@@ -144,6 +158,8 @@ def propagate_state(
         tolerance=tolerance,
         softening=softening,
         force_calculator=force_calculator,
+        frozen_bodies=frozen_bodies,
+        save_every=save_every,
     )
     
     # Compute energies
@@ -153,6 +169,10 @@ def propagate_state(
     jacobian_determinants = None  # not computed
     if not skip_jacobian and len(n_mass) > config.JACOBIAN_MAX_BODIES:
         print(f"  Jacobian skipped: {len(n_mass)} bodies > JACOBIAN_MAX_BODIES ({config.JACOBIAN_MAX_BODIES})")
+        skip_jacobian = True
+    work = (time_steps - 1) * save_every * (12 * len(n_mass) + 1)
+    if not skip_jacobian and work > config.JACOBIAN_MAX_WORK:
+        print(f"  Jacobian skipped: {work:.1e} integrator steps > JACOBIAN_MAX_WORK ({config.JACOBIAN_MAX_WORK:.0e})")
         skip_jacobian = True
     if not skip_jacobian:
         try:
@@ -168,9 +188,11 @@ def propagate_state(
                 G=G,
                 softening=softening,
                 force_calculator=force_calculator,
+                frozen_bodies=frozen_bodies,
+                save_every=save_every,
             )
         except Exception as e:
-            print(f"⚠ Jacobian determinant computation failed: {e}")
+            print(f"Warning: Jacobian determinant computation failed: {e}")
 
 
     if save_results:
@@ -184,7 +206,8 @@ def propagate_state(
                 run_scenario=run_scenario,
                 integrator=integrator_name,
                 force_calculator=force_calculator,
-                dt=dt,
+                dt=dt * save_every,
+                save_every=save_every,
                 G=G,
                 tolerance=tolerance,
                 softening=softening,
@@ -196,7 +219,7 @@ def propagate_state(
                 jacobian_determinants=jacobian_determinants
             )
         except Exception as e:
-            print(f"⚠ Failed to save results: {e}")
+            print(f"Warning: failed to save results: {e}")
     
     return {
         'n_vars': n_vars_out,

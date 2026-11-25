@@ -15,6 +15,7 @@ def save_results_npz(
     G: float,
     tolerance: float,
     softening: float = 0.0,
+    save_every: int = 1,
     n_mass: np.ndarray,
     n_vars: np.ndarray,
     hamiltonian: np.ndarray | None = None,
@@ -48,6 +49,7 @@ def save_results_npz(
         force_calculator=str(force_calculator),
         tolerance=float(tolerance),
         softening=float(softening),
+        save_every=int(save_every),
         masses=np.asarray(n_mass),
         n_vars=np.asarray(n_vars),
     )
@@ -139,16 +141,3 @@ def nondimensionalize(positions: np.ndarray, momenta: np.ndarray, masses: np.nda
     dt /= np.sqrt(length_scale**3 / (G * mass_scale))
 
     return positions, momenta, masses, dt, length_scale, mass_scale
-
-# --------------------------------------------------
-# Helpers: redimensionalization
-# --------------------------------------------------
-def dimensionalize(positions: np.ndarray, momenta: np.ndarray, masses: np.ndarray, dt: float, length_scale: float, mass_scale: float, G=None):
-    if G is None:
-        G = config.GRAVITATIONAL_CONSTANT
-
-    positions *= length_scale
-    momenta *= np.sqrt(G * mass_scale**3 / length_scale)
-    masses *= mass_scale
-
-    return positions, momenta, masses, dt

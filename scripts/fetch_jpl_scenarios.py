@@ -17,6 +17,7 @@ Usage:
 import argparse
 from pathlib import Path
 import json
+from nbody_sim.config import ASSETS_DIR
 from nbody_sim.jpl_data import fetch_scenarios_jpl
 
 def main():
@@ -25,7 +26,7 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--epoch", type=str, default="2024-02-01", help="Epoch for retrieving data as: 'YYYY-MM-DD'")
-    parser.add_argument("--out", default='assets/jpl_data_{epoch}.json', help='Output file (default: assets/jpl_data_{epoch}.json)')
+    parser.add_argument("--out", default=str(ASSETS_DIR / 'jpl_data_{epoch}.json'), help='Output file (default: assets/jpl_data_{epoch}.json)')
     parser.add_argument("--scenario", choices=["inner_solar_system", "outer_solar_system", "complete_solar_system", "all"], default="all", help="Fetch data only for a specific scenario (default: all)")
     args = parser.parse_args()
 

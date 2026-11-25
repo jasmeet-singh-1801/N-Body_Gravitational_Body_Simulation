@@ -2,7 +2,7 @@
 
 Numerical simulation of the gravitational N-body problem in Python, with
 symplectic integrators, real solar system initial data from JPL Horizons, a
-P3M force solver for larger N, and plots and animations of the results.
+Barnes-Hut tree code and a P3M solver for larger N, and plots and animations of the results.
 
 ## Origin
 
@@ -37,11 +37,13 @@ encounters are not the physics of interest. P3M does not support it yet.
 
 - Integrators: velocity Verlet (2nd order, symplectic), symplectic Euler
   (1st order, symplectic) and explicit Euler (1st order, for comparison)
-- Force calculation: vectorized NumPy, plain loops, Numba, and P3M
+- Force calculation: vectorized NumPy, plain loops, Numba, a Barnes-Hut octree
+  (O(N log N), opening angle in `config.py`), and P3M
   (particle-mesh with FFT plus a short-range correction)
 - Scenarios in `assets/`: two-body orbits, figure-8 and other periodic
   three-body orbits, Euler and Lagrange solutions, small planetary systems,
-  solar system snapshots from JPL Horizons, and a sparse disk galaxy
+  solar system snapshots from JPL Horizons, and disk galaxies with 200 stars
+  and 5000 stars (the large one uses Barnes-Hut)
 - Diagnostics: total energy, kinetic and potential energy, and the phase-space
   volume (Jacobian determinant of the flow)
 - Validation against analytic two-body (Kepler) and three-body (Euler,
@@ -73,8 +75,9 @@ python scripts/run_simulation.py -s disk-galaxy-sparse -f numba --softening 0.05
 | --- | --- |
 | `-s`, `--scenario` | scenario name from `assets/`, or `random` |
 | `-i`, `--integrator` | `velocity-verlet`, `symplectic-euler`, `explicit-euler` |
-| `-f`, `--force` | `vectorized`, `loop-based`, `numba`, `p3m` |
+| `-f`, `--force` | `vectorized`, `loop-based`, `numba`, `barnes-hut`, `p3m` (default: the scenario's choice) |
 | `--dt`, `--steps`, `--softening` | override the scenario's values |
+| `--save-every N` | integrate with `dt` but store only every N-th state (less memory) |
 | `--perturb` | add a small random perturbation to the initial data |
 | `--no-jacobian`, `--no-plots`, `--no-animate`, `--no-show` | skip parts of the output |
 
@@ -88,7 +91,8 @@ Other scripts:
 | `scripts/visualize_npz.py <file.npz>` | Re-create the plots from saved results (`--no-show`, `--no-animate`) |
 | `scripts/run_validation.py` | Compare velocity Verlet with the analytic solutions, including a convergence study |
 | `scripts/jacobian_error_analysis.py` | Finite-difference error of the Jacobian determinant against the step size, and phase-space volume per integrator |
-| `scripts/benchmark_force_calculators.py` | Time the force calculators for increasing N |
+| `scripts/benchmark_force_calculators.py` | Time the force calculators for small N |
+| `scripts/scaling_study.py` | Cost against N up to 100000 with fitted slopes, Barnes-Hut accuracy against theta |
 | `scripts/fetch_jpl_scenarios.py` | Download solar system initial conditions from JPL Horizons |
 | `scripts/generate_galaxy_disk.py` | Generate the disk galaxy: exponential disk, Toomre-stable random velocities, centre-of-mass frame |
 
@@ -106,14 +110,15 @@ Everything is written to `outputs/`, which is not tracked by git:
 ## Tests
 
 ```bash
-pytest
+pip install -e ".[test]"
+pytest               # offline tests
+pytest -m network    # tests that download data from JPL Horizons
 ```
 
 The tests check the integrators against analytic two- and three-body
 solutions, conservation of energy, momentum and phase-space volume, the P3M
-forces against direct summation, and that all plots are produced.
-`tests/test_orbital_prediction.py` downloads data from JPL Horizons and needs
-an internet connection.
+forces against direct summation, and that all plots are produced. The offline
+tests run on GitHub Actions for Python 3.11 to 3.13 on every push.
 
 ## Project structure
 
@@ -124,7 +129,8 @@ src/nbody_sim/
     config.py            run settings and constants
     scenarios.py         loading initial conditions
     simulation.py        running a simulation, energy and Jacobian diagnostics
-    integrators/         integrators and force calculators (incl. P3M)
+    integrators/         integrators and force calculators (incl. Barnes-Hut, P3M)
+    galaxy.py            disk galaxy initial conditions
     analytics/           analytic solutions and error analysis
     jpl_data/            JPL Horizons download and unit conversion
     graphing.py          plots
@@ -137,8 +143,7 @@ tests/
 - The disk galaxy has only 200 stars, so close passes between single stars
   slowly heat the disk (two-body relaxation). More stars need a faster force
   calculation (Barnes-Hut or parallel Numba).
-- `two-fixed-centers` lists bodies that should stay fixed, but fixed bodies are
-  currently not supported, so all three bodies move.
-- The full trajectory is kept in memory, which limits very long runs.
+- The stored trajectory is kept in memory. For long runs with a small `dt`, use
+  `save_every` to store only every n-th state.
 - The Jacobian diagnostic is expensive for many bodies or long runs. It can be
   turned off with `SKIP_JACOBIAN_COMPUTATION` in `config.py`.

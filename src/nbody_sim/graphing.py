@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Optional, Union, Tuple
 
 from nbody_sim import animation
-from nbody_sim.config import FRAME_STEP, FPS, PLOT_DIR, ANIMATION_DIR, TRAIL_STEPS, BODIES_PHASE_SPACE, FORCE_CALCULATOR
+from nbody_sim.config import ANIMATION_FRAMES, FPS, PLOT_DIR, ANIMATION_DIR, TRAIL_STEPS, BODIES_PHASE_SPACE, FORCE_CALCULATOR
 
 
 # systems with more bodies than this get the disk views instead of per-body trails
@@ -122,7 +122,9 @@ def plot_initial_configuration(
     # Scale arrows to be 30% of position range for visibility
     arrow_scale = 0.3 * max_pos_range / max_vel if max_vel > 0 else 1.0
     
-    for i in range(len(n_mass)):
+    # arrows and labels per body are unreadable (and slow) for many bodies
+    labelled = range(len(n_mass)) if len(n_mass) <= MANY_BODIES else range(0)
+    for i in labelled:
         # Draw velocity vector
         ax_left.quiver(
             positions[i, 0], positions[i, 1], positions[i, 2],
@@ -147,7 +149,7 @@ def plot_initial_configuration(
         )
     
     # Add body labels with better positioning
-    for i in range(len(n_mass)):
+    for i in labelled:
         ax_left.text(
             positions[i, 0], positions[i, 1], positions[i, 2],
             f'  B{i + 1}', fontsize=11, fontweight='bold',
@@ -295,7 +297,7 @@ def plot_initial_configuration(
         save_path = Path(save_path)
         save_path.parent.mkdir(parents=True, exist_ok=True)
         plt.savefig(save_path, dpi=150, bbox_inches='tight')
-        print(f"✓ Initial configuration saved to: {save_path}")
+        print(f"Initial configuration saved to: {save_path}")
     
     if show:
         plt.show()
@@ -841,9 +843,12 @@ def create_visualizations(
         print("\n[2/5] Animation")
         animation_file = ANIMATION_DIR / f"anim_{run_name}.mp4"
         ANIMATION_DIR.mkdir(parents=True, exist_ok=True)
-        args = dict(n_vars=n_vars[:, :, :, ::FRAME_STEP], n_mass=n_mass, dt=dt * FRAME_STEP,
+        # same number of frames whatever the run length or save_every
+        stride = max(1, round(n_vars.shape[3] / ANIMATION_FRAMES))
+        args = dict(n_vars=n_vars[:, :, :, ::stride], n_mass=n_mass, dt=dt * stride,
                     title=animation.pretty_name(run_name), subtitle=subtitle,
-                    hamiltonian=None if hamiltonian is None else hamiltonian[::FRAME_STEP], fps=FPS)
+                    hamiltonian=None if hamiltonian is None else hamiltonian[::stride], fps=FPS,
+                    show=show_plots)
         if many_bodies:
             animate_fn = animation.animate_many_bodies
         else:

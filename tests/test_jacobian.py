@@ -10,10 +10,11 @@ from nbody_sim.simulation import (
 )
 
 
-def _dets(integrator, name="figure-8", steps=300, **kw):
+def _dets(integrator, name="figure-8", steps=300, dt=0.01, **kw):
+    # fixed dt, so the tests do not depend on the run settings in the scenario files
     n_vars, m, args = scenarios.consult_scenario(name)
     return calculate_jacobian_determinant_in_time(
-        integrator, len(m), steps, args["dt"], initial_state=n_vars[..., 0], masses=m,
+        integrator, len(m), steps, dt, initial_state=n_vars[..., 0], masses=m,
         tolerance=args["tolerance"], force_calculator="vectorized", **kw)
 
 

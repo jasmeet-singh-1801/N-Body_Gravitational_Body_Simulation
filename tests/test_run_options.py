@@ -90,3 +90,30 @@ def test_script_rejects_unknown_integrator(tmp_path):
 def test_script_rejects_unknown_scenario(tmp_path):
     result = _run_script(tmp_path, "-s", "nope", "--no-plots")
     assert result.returncode != 0 and "not found" in result.stderr
+
+
+def test_scenario_summaries():
+    rows = {r["name"]: r for r in scenarios.scenario_summaries()}
+    assert set(rows) == set(scenarios.list_scenarios())
+    # same 5 years in two files with different length units
+    assert "5.0 years" in rows["inner_solar_system_20240201"]["notes"]
+    assert "5.0 years" in rows["outer_solar_system_20260301"]["notes"]
+    assert rows["figure-8"]["t_end"] == pytest.approx(6.3259)
+    assert "fixed bodies" in rows["two-fixed-centers"]["notes"]
+
+
+def test_script_list_is_grouped(tmp_path):
+    out = _run_script(tmp_path, "--list").stdout
+    assert "SCENARIOS" in out and "INTEGRATORS" in out and "FORCE CALCULATORS" in out
+    assert "Solar system from JPL Horizons" in out
+
+
+def test_check_scenarios_script(tmp_path):
+    (tmp_path / "assets").symlink_to(REPO_ROOT / "assets")
+    result = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "check_scenarios.py"), "figure-8", "two-fixed-centers"],
+        cwd=tmp_path, capture_output=True, text=True, env={"MPLBACKEND": "Agg", "PATH": ""},
+    )
+    assert result.returncode == 0, result.stderr
+    rows = (tmp_path / "outputs" / "checks" / "scenarios.csv").read_text().splitlines()
+    assert len(rows) == 3 and rows[1].startswith("figure-8")
