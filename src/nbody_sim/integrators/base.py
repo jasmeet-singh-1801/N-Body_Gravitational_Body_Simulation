@@ -8,6 +8,7 @@ class Integrator(ABC):
 
     def __init__(self, name="Base Integrator"):
         self.name = name
+        self._cache = None  # (positions, accelerations) of the last force call
         self.force_calculator = None
 
     def set_force_calculator(self, force_calculator):
@@ -44,6 +45,7 @@ class Integrator(ABC):
         if masses.ndim == 1:
             masses = masses.reshape(-1, 1)
 
+        self._cache = None
         for t in iterator:
             self.step(n_vars, masses, t, dt, self.force_calculator, **kwargs)
 

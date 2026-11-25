@@ -1,3 +1,5 @@
+import numpy as np
+
 from ..base import Integrator
 
 
@@ -23,7 +25,11 @@ class VelocityVerlet(Integrator):
         vel_t = mom_t / masses
 
         # 1. Half-step velocity update
-        accel_t = force_kernel(pos_t, masses, **kwargs)
+        # a(t) was already computed as a(t+1) of the previous step
+        if self._cache is not None and np.array_equal(self._cache[0], pos_t):
+            accel_t = self._cache[1]
+        else:
+            accel_t = force_kernel(pos_t, masses, **kwargs)
         vel_half = vel_t + 0.5 * accel_t * dt
 
         # 2. Full-step position update
@@ -31,6 +37,7 @@ class VelocityVerlet(Integrator):
 
         # 3. Update acceleration at new positions
         accel_next = force_kernel(pos_next, masses, **kwargs)
+        self._cache = (pos_next, accel_next)
 
         # 4. Final half-step velocity update
         vel_next = vel_half + 0.5 * accel_next * dt
