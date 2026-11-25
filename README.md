@@ -8,20 +8,18 @@ Barnes-Hut tree code and a P3M solver for larger N, and plots and animations of 
 
 This started as a team project for a Computational Sciences course at
 Freie Universität Berlin, which I was part of from the start. The state
-presented in the course is tagged
-[`course-submission`](../../tree/course-submission) and was written by the
+presented in the course is tagged and was written by the
 whole team. Everything after that tag is my own continued work on it.
 
 ## Model
 
 Each body has mass $m_i$, position $q_i$ and momentum $p_i$. The Hamiltonian is
 
-```math
-H = \sum_i \frac{\lVert p_i \rVert^2}{2 m_i} - G \sum_{i<j} \frac{m_i m_j}{\lVert q_i - q_j \rVert}
-```
+$$H = \sum_i \frac{\|p_i\|^2}{2 m_i} - G \sum_{i < j} \frac{m_i m_j}{\|q_i - q_j\|}$$
 
-and the equations of motion are $\dot q_i = p_i / m_i$ and
-$\dot p_i = -\partial H / \partial q_i$.
+The equations of motion are:
+
+$$\dot{q}_i = \frac{p_i}{m_i}, \qquad \dot{p}_i = -\frac{\partial H}{\partial q_i}$$
 
 Distances below `tolerance` are clamped to `tolerance` when forces are
 computed. This only prevents division by zero; it is not gravitational
