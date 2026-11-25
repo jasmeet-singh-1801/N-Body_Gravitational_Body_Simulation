@@ -10,10 +10,7 @@ def integrator(request):
 
 @pytest.fixture
 def position_tol(integrator):
-    # Absolute position tolerance after ~1 time unit at dt = 1e-3. Velocity Verlet
-    # is second order (observed errors <= 1e-6), symplectic Euler first order
-    # (observed errors up to ~1.3e-3), so one shared tolerance would either fail
-    # symplectic Euler or barely test velocity Verlet.
+    # verlet is 2nd order, symplectic euler only 1st order
     return {velocity_verlet_integrator: 1e-5, symplectic_euler_integrator: 5e-3}[integrator]
 
 @pytest.fixture

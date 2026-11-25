@@ -60,8 +60,7 @@ class TestExactSolutions:
         m = np.array(masses)
         time_steps = integrator_args["time_steps"]
 
-        # TwoBodySolution fills time_steps + 1 columns (t = 0 ... time_steps * dt),
-        # and it writes into the array it is given, so it gets its own copy.
+        # the analytic solver fills time_steps + 1 columns and writes into its input
         initial = np.zeros((2, 2, 3, time_steps + 1))
         initial[:, 0, :, 0] = positions
         initial[:, 1, :, 0] = momenta

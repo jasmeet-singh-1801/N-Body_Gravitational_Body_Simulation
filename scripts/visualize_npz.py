@@ -86,30 +86,23 @@ def main():
         kinetic_energy = np.zeros(time_steps)
         potential_energy = np.zeros(time_steps)
 
-    import nbody_sim.config as _cfg
-    _original_animate = _cfg.ANIMATE
-    _cfg.ANIMATE = do_animate
-
-    try:
-        graphing.create_visualizations(
-            n_vars=n_vars,
-            n_mass=n_mass,
-            hamiltonian=hamiltonian,
-            kinetic_energy=kinetic_energy,
-            potential_energy=potential_energy,
-            jacobian_determinants=jacobian_determinants,
-            dt=dt,
-            time_steps=time_steps,
-            run_name=run_name,
-            chosen_integrator=integrator,
-            G=G,
-            tolerance=tolerance,
-            use_color_sequence=True,
-            show_plots=show_plots,
-        )
-    finally:
-        _cfg.ANIMATE = _original_animate
-
+    graphing.create_visualizations(
+        n_vars=n_vars,
+        n_mass=n_mass,
+        hamiltonian=hamiltonian,
+        kinetic_energy=kinetic_energy,
+        potential_energy=potential_energy,
+        jacobian_determinants=jacobian_determinants,
+        dt=dt,
+        time_steps=time_steps,
+        run_name=run_name,
+        chosen_integrator=integrator,
+        G=G,
+        tolerance=tolerance,
+        use_color_sequence=True,
+        show_plots=show_plots,
+        animate=do_animate,
+    )
 
 if __name__ == "__main__":
     main()

@@ -32,7 +32,7 @@ def _normalize_colors(n_colors, N: int):
 def animate_n_bodies_trail(n_vars, n_mass, time_steps, dt, n_colors, box_size, trail_steps, save_path, title_text = 'N-Body Simulation'):
     
     # Create an array of the time at each time step
-    t = np.linspace(0, dt * time_steps, time_steps)
+    t = np.arange(time_steps) * dt
     # t_range = range(0, time_steps)
 
     fig, ax = plt.subplots(1,1, figsize = (10, 5), subplot_kw = {'projection' : '3d', 'facecolor' : (.0, .0, .0)})

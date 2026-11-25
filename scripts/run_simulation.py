@@ -7,7 +7,8 @@ from nbody_sim.config import (
     PERTURBATIONS,
     FORCE_CALCULATOR,
     SKIP_JACOBIAN_COMPUTATION,
-    GENERATE_PLOTS
+    GENERATE_PLOTS,
+    ANIMATE,
 )   
 
 # --------------------------------------------------
@@ -60,5 +61,6 @@ if __name__ == "__main__":
             tolerance=integrator_args.get("tolerance", 0.0),
             chosen_integrator=CHOSEN_INTEGRATOR,
             use_color_sequence=True,
-            show_plots=True
+            show_plots=True,
+            animate=ANIMATE,
         )

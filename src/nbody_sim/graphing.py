@@ -19,10 +19,10 @@ by combining related information into single, well-organized figures.
 import numpy as np
 import matplotlib.pyplot as plt
 from pathlib import Path
-from typing import Optional, Union, Tuple, Dict
+from typing import Optional, Union, Tuple
 
 from nbody_sim import animation
-from nbody_sim.config import FRAME_STEP, PLOT_DIR, ANIMATION_DIR, TRAIL_STEPS, ANIMATE, BODIES_PHASE_SPACE, FORCE_CALCULATOR
+from nbody_sim.config import FRAME_STEP, PLOT_DIR, ANIMATION_DIR, TRAIL_STEPS, BODIES_PHASE_SPACE, FORCE_CALCULATOR
 
 
 # ============================================================================
@@ -662,7 +662,7 @@ def plot_phase_space_analysis(
 
 
     if n_bodies < bodies_per_fig:
-        phase_space(n_bodies, n_active, figsize, squeeze=False, constrained_layout=True, save_index=None, save_path=save_path)
+        phase_space(n_bodies, n_active, figsize, squeeze=False, constrained_layout=True, save_index=None, save_path=save_path, show=show)
     else:
         # Calculate the number of plots needed
         n_plots = n_bodies // bodies_per_fig
@@ -765,18 +765,17 @@ def plot_conservation_laws(
     ax1.legend(loc='upper left')
     ax1.grid(True, alpha=0.3)
     
-    cumulative_volume = np.cumprod(jacobian_determinants)
-    deviation = cumulative_volume - 1
-    ax2.plot(time, deviation, 'g-', linewidth=2)
-    ax2.axhline(y=0, color='gray', linestyle='--', alpha=0.5, linewidth=0.8)
-
-    # Determinants conservation error
-    max_det_error = np.max(np.abs(deviation))
-
-    error_text = f"Jacobian Determinant Conservation:\nMax error: {max_det_error:.2e}"
-    ax2.text(0.98, 0.98, error_text, transform=ax2.transAxes,
-            fontsize=10, verticalalignment='top', horizontalalignment='right',
-            bbox=dict(boxstyle='round', facecolor='lightgray', alpha=0.5))
+    if jacobian_determinants is not None:
+        deviation = np.cumprod(jacobian_determinants) - 1
+        ax2.plot(time, deviation, 'g-', linewidth=2)
+        ax2.axhline(y=0, color='gray', linestyle='--', alpha=0.5, linewidth=0.8)
+        error_text = f"Jacobian Determinant Conservation:\nMax error: {np.max(np.abs(deviation)):.2e}"
+        ax2.text(0.98, 0.98, error_text, transform=ax2.transAxes,
+                fontsize=10, verticalalignment='top', horizontalalignment='right',
+                bbox=dict(boxstyle='round', facecolor='lightgray', alpha=0.5))
+    else:
+        ax2.text(0.5, 0.5, "No Jacobian determinants in this run",
+                 ha='center', va='center', transform=ax2.transAxes)
 
     ax2.set_ylabel(rf'$\prod \det(J_i) - 1$', fontweight='bold')
     ax2.set_title('Conservation of Phase Space Volume (Liouville)',
@@ -801,17 +800,13 @@ def plot_conservation_laws(
     
     return fig
 
-# ============================================================================
-# 6. PLOTS AND ANIMATION GENERATION
-# ============================================================================
-
 def create_visualizations(
     n_vars: np.ndarray,
     n_mass: np.ndarray,
     hamiltonian: np.ndarray,
     kinetic_energy: np.ndarray,
     potential_energy: np.ndarray,
-    jacobian_determinants: np.ndarray,
+    jacobian_determinants: Optional[np.ndarray],
     dt: float,
     time_steps: int,
     run_name: str = "demo_run",
@@ -820,249 +815,103 @@ def create_visualizations(
     tolerance: float = 0.05,
     box_size: Optional[float] = None,
     use_color_sequence: bool = True,
-    show_plots: bool = True
-) -> Dict[str, plt.Figure]:
+    show_plots: bool = True,
+    animate: bool = True,
+) -> None:
     """
-    Create all five demo visualizations in sequence.
-    
-    This function implements the team's agreed-upon plot ordering:
-    1. Initial System Configuration
-    2. Animation (3D)
-    3. Trajectory + Average Position Analysis
-    4. Phase Space Analysis
-    5. Conservation Laws
-    
-    Parameters
-    ----------
-    n_vars : np.ndarray
-        Simulation data
-    n_mass : np.ndarray
-        Masses for each body
-    dt : float
-        Time step size
-    time_steps : int
-        Number of time steps
-    run_name : str
-        Name of the run (scenario + integrator)
-    chosen_integrator : str
-        Name of the integrator used
-    G : float
-        Gravitational constant
-    tolerance : float
-        Integration tolerance
-    box_size : float, optional
-        Box size for animation
-    use_color_sequence : bool
-        Whether to use a discrete color sequence for bodies
-    show_plots : bool
-        Whether to display plots during creation
+    Create all five plots (and the animation) for one run.
     """
-    # =============================
-    # Color handling for animation
-    # =============================
     if use_color_sequence:
-        N = len(n_vars)
-        cmap = plt.colormaps["viridis"]
-        n_colors = cmap(np.linspace(0, 1, N))
-
+        n_colors = plt.colormaps["viridis"](np.linspace(0, 1, len(n_mass)))
     else:
-        # Normalize masses for colormap
-        norm = plt.colors.Normalize(
-            vmin=np.min(n_mass),
-            vmax=np.max(n_mass),
-            clip=False,
-        )
-        color_map = plt.colormaps["plasma"]
-        n_colors = color_map(norm(n_mass))
+        norm = plt.Normalize(vmin=np.min(n_mass), vmax=np.max(n_mass))
+        n_colors = plt.colormaps["plasma"](norm(n_mass))
 
-    # =========================
-    # Box size for animation
-    # =========================
-    box_size = np.max(n_vars[:, 0, :, :time_steps]) if box_size is None else box_size
+    if box_size is None:
+        box_size = np.max(n_vars[:, 0, :, :time_steps])
 
-    # ===================================
-    # Create directories for saving plots
-    # ===================================
     plot_output_dir = PLOT_DIR / run_name
     plot_output_dir.mkdir(parents=True, exist_ok=True)
 
-    # =========================
-    # VISUALIZATION SEQUENCE 
-    # =========================
-    print("\n" + "="*70)
-    print("Creating visualization sequence (1-5)")
-    print("="*70)
-    print("Plot order:")
-    print("  1. Initial System Configuration (3D + parameters)")
-    print("  2. Animation (3D orbital animation)")
-    print("  3. Trajectory + Average Position Analysis")
-    print("  4. Phase Space Analysis")
-    print("  5. Conservation Laws (Energy + Phase Space Volume)")
-    print("="*70)
+    print("\n[1/5] Initial system configuration")
+    plot_initial_configuration(
+        n_vars=n_vars,
+        n_mass=n_mass,
+        dt=dt,
+        time_steps=time_steps,
+        scenario_name=run_name.replace('-', ' ').title(),
+        integrator=chosen_integrator,
+        G=G,
+        tolerance=tolerance,
+        save_path=plot_output_dir / "01_initial_configuration.png",
+        show=show_plots,
+    )
 
-    # -----------------------------------------------------------------
-    # PLOT 1: Initial System Configuration
-    # -----------------------------------------------------------------
-    print("\n[1/5] Creating initial system configuration...")
-    try:
-        plot_initial_configuration(
-            n_vars=n_vars,
-            n_mass=n_mass,
-            dt=dt,
-            time_steps=time_steps,
-            scenario_name=run_name.replace('-', ' ').title(),
-            integrator=chosen_integrator,
-            G=G,
-            tolerance=tolerance,
-            save_path=plot_output_dir / "01_initial_configuration.png",
-            show=show_plots  # Show during running simulation
-        )
-        print(f"  ✓ Initial configuration saved")
-    except AttributeError:
-        print(f"  ⚠ Function not available in graphing module")
-
-    # -----------------------------------------------------------------
-    # PLOT 2: Animation (using existing animation module)
-    # -----------------------------------------------------------------
-
-    if ANIMATE:
-        print("\n[2/5] Creating 3D animation...")
-        
-        n_vars_fast = n_vars[:, :, :, ::FRAME_STEP]  # Subsample for faster animation
-        time_steps_fast = n_vars_fast.shape[3]
-
-        # Use MP4 for faster encoding
+    if animate:
+        print("\n[2/5] 3D animation")
+        n_vars_frames = n_vars[:, :, :, ::FRAME_STEP]
         animation_file = ANIMATION_DIR / f"anim_{run_name}.mp4"
+        ANIMATION_DIR.mkdir(parents=True, exist_ok=True)
+        animation_args = dict(
+            n_vars=n_vars_frames,
+            n_mass=n_mass,
+            time_steps=n_vars_frames.shape[3],
+            dt=dt * FRAME_STEP,
+            n_colors=n_colors,
+            box_size=box_size,
+            trail_steps=TRAIL_STEPS,
+            title_text=f"{run_name.replace('-', ' ').title()} - Orbital Motion",
+        )
         try:
-            animation.animate_n_bodies_trail(
-                n_vars=n_vars_fast,
-                n_mass=n_mass,
-                time_steps=time_steps_fast,
-                dt=dt * FRAME_STEP,  # Adjust dt for subsampled frames
-                n_colors=n_colors,
-                box_size=box_size,
-                trail_steps=TRAIL_STEPS,
-                save_path=animation_file,
-                title_text=f"{run_name.title()} - Orbital Motion",
-            )
-            
-        except Exception as e:
-            print(f"  ⚠ MP4 failed, falling back to GIF...")
-            animation.animate_n_bodies_trail(
-                n_vars=n_vars_fast,
-                n_mass=n_mass,
-                time_steps=time_steps_fast,
-                dt=dt * FRAME_STEP,
-                n_colors=n_colors,
-                box_size=box_size,
-                trail_steps=TRAIL_STEPS,
-                save_path=animation_file.with_suffix('.gif'),
-                title_text=f"{run_name.replace('-', ' ').title()} - Orbital Motion",
-            )
+            animation.animate_n_bodies_trail(save_path=animation_file, **animation_args)
+        except ValueError as e:
+            # no ffmpeg installed, pillow can only write gif
+            print(f"  MP4 export failed ({e}), writing a GIF instead")
+            animation.animate_n_bodies_trail(save_path=animation_file.with_suffix('.gif'), **animation_args)
     else:
-        print("\n[2/5] Skipping 3D animation...")
-        
+        print("\n[2/5] Animation skipped")
 
-    # -----------------------------------------------------------------
-    # PLOT 3: Trajectory + Average Position Analysis
-    # -----------------------------------------------------------------
-    print("\n[3/5] Creating trajectory and position analysis...")
-    try:
-        # Auto-detect motion plane
-        positions = n_vars[:, 0, :, :]
-        y_variation = np.max(positions[:, 1, :]) - np.min(positions[:, 1, :])
-        plot_plane = 'xz' if y_variation < 1e-10 else 'xy'
-        
-        plot_trajectory_and_averages(
-            n_vars=n_vars,
-            n_mass=n_mass,
-            dt=dt,
-            time_steps=time_steps,
-            plane=plot_plane,
-            save_path=plot_output_dir / "03_trajectory_analysis.png",
-            show=show_plots
-        )
-        print(f"  ✓ Trajectory analysis saved (plane: {plot_plane})")
-    except AttributeError:
-        print(f"  ⚠ Function not available in graphing module")
+    print("\n[3/5] Trajectories and positions")
+    y_variation = np.ptp(n_vars[:, 0, 1, :])
+    plot_plane = 'xz' if y_variation < 1e-10 else 'xy'
+    plot_trajectory_and_averages(
+        n_vars=n_vars,
+        n_mass=n_mass,
+        dt=dt,
+        time_steps=time_steps,
+        plane=plot_plane,
+        save_path=plot_output_dir / "03_trajectory_analysis.png",
+        show=show_plots,
+    )
 
-    # -----------------------------------------------------------------
-    # PLOT 4: Phase Space Analysis
-    # -----------------------------------------------------------------
-    print("\n[4/5] Creating phase space analysis...")
-    try:
-        plot_phase_space_analysis(
-            n_vars=n_vars,
-            n_mass=n_mass,
-            dt=dt,
-            save_path=plot_output_dir / "04_phase_space.png",
-            show=show_plots
-        )
-        print(f"  ✓ Phase space plot saved")
-    except AttributeError:
-        print(f"  ⚠ Function not available in graphing module")
+    print("\n[4/5] Phase space")
+    plot_phase_space_analysis(
+        n_vars=n_vars,
+        n_mass=n_mass,
+        dt=dt,
+        save_path=plot_output_dir / "04_phase_space.png",
+        show=show_plots,
+    )
 
-    # -----------------------------------------------------------------
-    # PLOT 5: Conservation Laws
-    # -----------------------------------------------------------------
-    print("\n[5/5] Creating conservation laws plot...")
-    try:
-        plot_conservation_laws(
-            hamiltonian=hamiltonian,
-            kinetic_energy=kinetic_energy,
-            potential_energy=potential_energy,
-            dt=dt,
-            jacobian_determinants=jacobian_determinants, 
-            save_path=plot_output_dir / "05_conservation_laws.png",
-            show=show_plots
-        )
-        print(f"✓ Conservation laws plot saved")
-    except AttributeError:
-        print(f"  ⚠ Function not available in graphing module")
+    print("\n[5/5] Conservation laws")
+    plot_conservation_laws(
+        hamiltonian=hamiltonian,
+        kinetic_energy=kinetic_energy,
+        potential_energy=potential_energy,
+        dt=dt,
+        jacobian_determinants=jacobian_determinants,
+        save_path=plot_output_dir / "05_conservation_laws.png",
+        show=show_plots,
+    )
 
-    # =========================
-    # Demo Summary
-    # =========================
-    print("\n" + "="*70)
-    print("✓ VISUALIZATION SEQUENCE COMPLETE")
-    print("="*70)
-    print("   ┌─────────────────────────────────────────────┐")
-    print("   │  1. 01_initial_configuration.png            │")
-    print("   │     • 3D positions + velocity vectors       │")
-    print("   │     • Mass distribution + parameters        │")
-    print("   ├─────────────────────────────────────────────┤")
-    print("   │  2. 02_animation.gif                        │")
-    print("   │     • 3D orbital animation with trails      │")
-    print("   ├─────────────────────────────────────────────┤")
-    print("   │  3. 03_trajectory_analysis.png              │")
-    print("   │     • Orbital trajectories                  │")
-    print("   │     • Position evolution over time          │")
-    print("   ├─────────────────────────────────────────────┤")
-    print("   │  4. 04_phase_space.png                      │")
-    print("   │     • Position vs velocity phase space      │")
-    print("   ├─────────────────────────────────────────────┤")
-    print("   │  5. 05_conservation_laws.png                │")
-    print("   │     • Energy conservation                   │")
-    print("   │     • Jacobian Determinant (Liouville)      │")
-    print("   └─────────────────────────────────────────────┘")
-    print("="*70)
+    print(f"\nFigures saved to {plot_output_dir}")
 
-
-# ============================================================================
-# Module exports
-# ============================================================================
 
 __all__ = [
-    # Main demo function
     'create_visualizations',
-    
-    # Individual plot functions (for custom use)
-    'plot_initial_configuration',
-    'create_animation',
-    'plot_trajectory_and_averages',
-    'plot_phase_space_analysis',
-    'plot_conservation_laws',
-    
-    # Utility
     'estimate_orbital_period',
+    'plot_conservation_laws',
+    'plot_initial_configuration',
+    'plot_phase_space_analysis',
+    'plot_trajectory_and_averages',
 ]
