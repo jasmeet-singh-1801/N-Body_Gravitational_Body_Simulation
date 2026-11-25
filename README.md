@@ -61,12 +61,25 @@ Saving animations as MP4 needs `ffmpeg`. Without it, a GIF is written instead.
 
 ## Usage
 
-Run settings (scenario, integrator, force calculator, plotting options) are
-set in `src/nbody_sim/config.py`. Then, from the repository root:
+From the repository root:
 
 ```bash
-python scripts/run_simulation.py
+python scripts/run_simulation.py --list      # scenarios, integrators, force calculators
+python scripts/run_simulation.py -s figure-8 -i symplectic-euler
+python scripts/run_simulation.py -s disk-galaxy-sparse -f numba --softening 0.05 --no-jacobian
 ```
+
+| Option | Meaning |
+| --- | --- |
+| `-s`, `--scenario` | scenario name from `assets/`, or `random` |
+| `-i`, `--integrator` | `velocity-verlet`, `symplectic-euler`, `explicit-euler` |
+| `-f`, `--force` | `vectorized`, `loop-based`, `numba`, `p3m` |
+| `--dt`, `--steps`, `--softening` | override the scenario's values |
+| `--perturb` | add a small random perturbation to the initial data |
+| `--no-jacobian`, `--no-plots`, `--no-animate`, `--no-show` | skip parts of the output |
+
+Options that are not given fall back to the defaults in
+`src/nbody_sim/config.py`.
 
 Other scripts:
 

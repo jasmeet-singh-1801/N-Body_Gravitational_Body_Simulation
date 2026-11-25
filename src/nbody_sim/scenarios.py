@@ -54,7 +54,7 @@ def consult_scenario(
             positions = np.array(sc["initial_positions"], dtype=float)
             momenta = np.array(sc["initial_momenta"], dtype=float)
 
-            integrator_args = sc.get("integrator_args", config.DEFAULT_INTEGRATOR_ARGS)
+            integrator_args = dict(sc.get("integrator_args", config.DEFAULT_INTEGRATOR_ARGS))
             time_steps = integrator_args.get("time_steps", time_steps)
             integrator_args.pop("time_steps", None)
 
@@ -69,20 +69,26 @@ def consult_scenario(
             last_err = e
             continue
 
-    print(
-        f"Error reading scenario '{scenario_name}'. Not found in: {json_files}. "
-        f"Last error: {last_err}"
-    )
-    return None, None, None, None
+    msg = f"Scenario '{scenario_name}' not found. Available: {list_scenarios()}"
+    raise ValueError(msg + (f". Last error: {last_err}" if last_err else ""))
+
+
+def list_scenarios():
+    """Names of all scenarios in the asset files, plus "random"."""
+    names = []
+    for path in sorted(config.ASSETS_DIR.glob("*.json")):
+        with open(path, "r", encoding="utf-8") as f:
+            names += list(json.load(f).get("scenarios", {}))
+    return names + ["random"]
 
 # --------------------------------------------------
 # Setup initial conditions for the system
 # --------------------------------------------------
-def setup_initial_conditions():
+def setup_initial_conditions(scenario=None):
     """
     Initialize positions, momenta, and masses for the system.
     """
-    scenario = config.DEFAULT_SCENARIO
+    scenario = scenario or config.DEFAULT_SCENARIO
 
     if scenario == "random":
         n_vars, n_mass = random_scenario(
@@ -97,7 +103,8 @@ def setup_initial_conditions():
             central_body=True,
             cb_mass_mult=20,
         )
-        integrator_args = config.DEFAULT_INTEGRATOR_ARGS
+        integrator_args = dict(config.DEFAULT_INTEGRATOR_ARGS)
+        integrator_args.pop("time_steps")
     else:
         n_vars, n_mass, integrator_args = consult_scenario(
             scenario_name=scenario,

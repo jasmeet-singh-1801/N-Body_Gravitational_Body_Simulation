@@ -1,0 +1,92 @@
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from nbody_sim import scenarios, simulation
+from nbody_sim.integrators.registry import ForceCalculatorRegistry
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _run_script(tmp_path, *args):
+    (tmp_path / "assets").symlink_to(REPO_ROOT / "assets")
+    return subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "run_simulation.py"), *args],
+        cwd=tmp_path, capture_output=True, text=True, env={"MPLBACKEND": "Agg", "PATH": ""},
+    )
+
+
+def test_list_scenarios():
+    names = scenarios.list_scenarios()
+    assert {"figure-8", "euler-collinear", "disk-galaxy-sparse", "random"} <= set(names)
+
+
+def test_unknown_scenario_raises():
+    with pytest.raises(ValueError, match="figure-8"):
+        scenarios.consult_scenario("no-such-scenario")
+
+
+def test_consult_scenario_does_not_share_args():
+    _, _, a = scenarios.consult_scenario("figure-8")
+    a["dt"] = -1.0
+    _, _, b = scenarios.consult_scenario("figure-8")
+    assert b["dt"] != -1.0
+
+
+def test_random_scenario_setup():
+    n_vars, m, args = scenarios.setup_initial_conditions("random")
+    assert "time_steps" not in args
+    assert n_vars.shape[0] == len(m)
+
+
+@pytest.mark.parametrize("integrator", ["velocity-verlet", "symplectic-euler"])
+@pytest.mark.parametrize("force", ["loop-based", "numba"])
+def test_propagate_state_uses_chosen_integrator_and_force(integrator, force, monkeypatch):
+    calls = []
+    real = ForceCalculatorRegistry._force_calculators[force]
+
+    def spy(*a, **k):
+        calls.append(force)
+        return real(*a, **k)
+
+    monkeypatch.setitem(ForceCalculatorRegistry._force_calculators, force, spy)
+    n_vars, m, args = scenarios.consult_scenario("figure-8")
+    n_vars = n_vars[..., :50].copy()
+    kw = {"dt": args["dt"], "G": 1.0, "tolerance": args["tolerance"], "save_results": False, "skip_jacobian": True}
+    res = simulation.propagate_state(n_vars, m, integrator_name=integrator, force_calculator=force, **kw)
+    ref = simulation.INTEGRATORS[integrator]["func"](
+        n_vars.copy(), m, 50, dt=args["dt"], G=1.0, tolerance=args["tolerance"],
+        show_progress=False, force_calculator="vectorized")
+    assert calls  # chosen calculator was really used
+    assert np.allclose(res["n_vars"], ref, rtol=1e-10, atol=1e-12)
+
+
+def test_script_list(tmp_path):
+    result = _run_script(tmp_path, "--list")
+    assert result.returncode == 0, result.stderr
+    assert "figure-8" in result.stdout and "symplectic-euler" in result.stdout
+
+
+def test_script_runs_with_options(tmp_path):
+    result = _run_script(tmp_path, "-s", "figure-8", "-i", "symplectic-euler", "-f", "numba",
+                         "--steps", "40", "--dt", "0.005", "--softening", "0.01", "--no-jacobian", "--no-plots")
+    assert result.returncode == 0, result.stderr
+    data = np.load(tmp_path / "outputs" / "results" / "figure_8_symplectic_euler_numba.npz")
+    assert str(data["integrator"]) == "symplectic-euler"
+    assert str(data["force_calculator"]) == "numba"
+    assert data["n_vars"].shape[-1] == 40
+    assert float(data["dt"]) == 0.005
+    assert float(data["softening"]) == 0.01
+
+
+def test_script_rejects_unknown_integrator(tmp_path):
+    result = _run_script(tmp_path, "-i", "rk4")
+    assert result.returncode != 0 and "invalid choice" in result.stderr
+
+
+def test_script_rejects_unknown_scenario(tmp_path):
+    result = _run_script(tmp_path, "-s", "nope", "--no-plots")
+    assert result.returncode != 0 and "not found" in result.stderr

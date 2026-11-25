@@ -129,13 +129,19 @@ def propagate_state(
     skip_jacobian: bool = False,
     is_perturbed: bool = False,
     softening: float = 0.0,
+    integrator_name: str | None = None,
+    force_calculator: str | None = None,
+    scenario: str | None = None,
 ) -> dict:
     """
     Propagate the system state with specified integrator and return results.
+    Integrator, force calculator and scenario name default to config.
     """
-    integrator = INTEGRATORS.get(config.CHOSEN_INTEGRATOR, None)
+    integrator_name = integrator_name or config.CHOSEN_INTEGRATOR
+    force_calculator = force_calculator or config.FORCE_CALCULATOR
+    integrator = INTEGRATORS.get(integrator_name, None)
     if integrator is None:
-        raise ValueError(f"Unknown integrator: {config.CHOSEN_INTEGRATOR}. Valid options are: {list(INTEGRATORS.keys())}")
+        raise ValueError(f"Unknown integrator: {integrator_name}. Valid options are: {list(INTEGRATORS.keys())}")
     
     time_steps = n_vars.shape[3]
 
@@ -149,6 +155,7 @@ def propagate_state(
         G=G,
         tolerance=tolerance,
         softening=softening,
+        force_calculator=force_calculator,
     )
     
     # Compute energies
@@ -170,6 +177,7 @@ def propagate_state(
                 G=G,
                 perturbation=1e-8,
                 softening=softening,
+                force_calculator=force_calculator,
             )
         except Exception as e:
             print(f"⚠ Jacobian determinant computation failed: {e}")
@@ -180,14 +188,14 @@ def propagate_state(
     if save_results:
         try:
             from nbody_sim.utils import save_results_npz
-            run_scenario = config.DEFAULT_SCENARIO
+            run_scenario = scenario or config.DEFAULT_SCENARIO
             if is_perturbed:
                 run_scenario = 'perturbed_' + run_scenario
             save_results_npz(
                 out_dir=config.OUTPUT_DIR,
                 run_scenario=run_scenario,
-                integrator=config.CHOSEN_INTEGRATOR,
-                force_calculator=config.FORCE_CALCULATOR,
+                integrator=integrator_name,
+                force_calculator=force_calculator,
                 dt=dt,
                 G=G,
                 tolerance=tolerance,
