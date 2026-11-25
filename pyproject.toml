@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nbody_sim"
+version = "0.1.0"
+dependencies = [
+    "numpy>=2.4.0",
+    "matplotlib>=3.9.0",
+    "scipy",
+    "pytest",
+    "tqdm",
+    "astroquery",
+    "astropy",
+    "numba"
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

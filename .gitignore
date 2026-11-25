@@ -1,0 +1,15 @@
+# Build artifacts
+*.egg-info/
+
+# Virtual Environments
+.venv/
+venv/
+
+# Outputs
+outputs/
+
+# Python Cache
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+P3M_Presentation.ipynb

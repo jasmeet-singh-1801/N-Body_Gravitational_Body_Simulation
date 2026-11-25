@@ -1,0 +1,182 @@
+{
+  "scenarios": {
+    "figure-8": {
+      "number_of_bodies": 3,
+      "masses": [1.0, 1.0, 1.0],
+      "initial_positions": [
+        [-1, 0, 0],
+        [1, 0, 0],
+        [0, 0, 0]
+      ],
+      "initial_momenta": [
+        [0.347111, 0, 0.532728],
+        [0.347111, 0, 0.532728],
+        [-0.694222, 0.0, -1.065456]
+      ]
+    },
+    "butterfly-1": {
+      "number_of_bodies": 3,
+      "masses": [1, 1, 1],
+      "initial_positions": [
+        [-1, 0, 0],
+        [1, 0, 0],
+        [0, 0, 0]
+      ],
+      "initial_momenta": [
+        [0.306893, 0, 0.125507],
+        [0.306893, 0, 0.125507],
+        [-0.613786, 0, -0.251014]
+      ],
+      "integrator_args": {
+        "dt": 1e-5,
+        "time_steps": 500000,
+        "tolerance": 1e-12
+      }
+    },
+    "broucke-r-1": {
+      "number_of_bodies": 3,
+      "masses": [1, 1, 1],
+      "initial_positions": [
+        [0.808310623, 0, 0],
+        [-0.4954148566, 0, 0],
+        [-0.3128957664, 0, 0]
+      ],
+      "initial_momenta": [
+        [0, 0, 0.9901979166],
+        [0, 0, 2.7171431768],
+        [0, 0, -1.7269452602]
+      ],
+      "integrator_args": {
+        "dt": 1e-5,
+        "time_steps": 500000,
+        "tolerance": 1e-12
+      }
+    },
+    "dragonfly": {
+      "number_of_bodies": 3,
+      "masses": [1.0, 1.0, 1.0],
+      "initial_positions": [
+        [-1, 0, 0],
+        [1, 0, 0],
+        [0, 0, 0]
+      ],
+      "initial_momenta": [
+        [0.080584, 0, 0.588836],
+        [0.080584, 0, 0.588836],
+        [0.161168, 0, -1.177672]
+      ],
+      "integrator_args": {
+        "dt": 1e-6,
+        "time_steps": 8000000,
+        "tolerance": 1e-12
+      }
+    },
+    "skinny-pineapple": {
+      "number_of_bodies": 3,
+      "masses": [1.0, 1.0, 1.0],
+      "initial_positions": [
+        [0.419698802831, 0, 1.190466261252],
+        [0.076399621771, 0, 0.296331688995],
+        [0.100310663856, 0, -0.729358656127]
+      ],
+      "initial_momenta": [
+        [0.102294566003, 0, 0.687248445943],
+        [0.148950262064, 0, 0.240179781043],
+        [-0.25124482806, 0, -0.927428226977]
+      ],
+      "integrator_args": {
+        "dt": 5e-7,
+        "time_steps": 8000000,
+        "tolerance": 1e-12
+      }
+    },
+    "halley-style": {
+      "number_of_bodies": 2,
+      "masses": [1.0, 1.0],
+      "initial_positions": [
+        [-1, 0, 0],
+        [1, 0, 0]
+      ],
+      "initial_momenta": [
+        [-0.3, -0.3, -0.3],
+        [0.3, 0.3, 0.3]
+      ]
+    },
+    "sun-planet": {
+      "number_of_bodies": 2,
+      "masses": [10, 0.1],
+      "initial_positions": [
+        [0, 0, 0],
+        [4, 0, 0]
+      ],
+      "initial_momenta": [
+        [0, -0.12, 0],
+        [0, 0.12, 0]
+      ]
+    },
+    "planet-moon": {
+      "number_of_bodies": 2,
+      "masses": [0.3, 0.001],
+      "initial_positions": [
+        [0, 0, 0],
+        [0.4, 0, 0]
+      ],
+      "initial_momenta": [
+        [0, -0.00087, 0],
+        [0, 0.00087, 0]
+      ]
+    },
+    "sun-4planet": {
+      "number_of_bodies": 4,
+      "masses": [10, 0.1, 0.1, 0.3],
+      "initial_positions": [
+        [0, 0, 0],
+        [4, 0, 0],
+        [8, 0, 0],
+        [12, 0, 0]
+      ],
+      "initial_momenta": [
+        [0, -0.46, 0],
+        [0, 0.12, 0],
+        [0, 0.1, 0],
+        [0, 0.24, 0]
+      ]
+    },
+    "sun-4planet-1moon": {
+      "number_of_bodies": 5,
+      "masses": [10, 0.1, 0.1, 0.3, 0.001],
+      "initial_positions": [
+        [0, 0, 0],
+        [4, 0, 0],
+        [8, 0, 0],
+        [12, 0, 0],
+        [12.4, 0, 0]
+      ],
+      "initial_momenta": [
+        [0, -0.46, 0],
+        [0, 0.12, 0],
+        [0, 0.1, 0],
+        [0, 0.24, 0],
+        [0, 0.00187, 0]
+      ]
+    },
+    "sun-4planet-1moon2": {
+      "number_of_bodies": 5,
+      "masses": [10, 0.1, 0.1, 0.3, 0.001],
+      "initial_positions": [
+        [0, 0, 0],
+        [4, 0, 0],
+        [-8, 0, 0],
+        [12, 0, 0],
+        [12.4, 0, 0]
+      ],
+      "initial_momenta": [
+        [0, -0.35, 0],
+        [0, 0.12, 0],
+        [0, -0.11, 0],
+        [0, 0.24, 0],
+        [0, 0.00187, 0]
+      ]
+    }
+  }
+}
