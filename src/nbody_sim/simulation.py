@@ -50,13 +50,20 @@ def total_energy(n_vars, n_mass, time_steps, G=1, softening=0.0):
     return hamiltonian, kinetic_energy, potential_energy
 
 
-def calculate_jacobian_determinant_in_time(integrator_func, n_bodies, time_steps, dt, initial_state=None, masses=None, G=1.0, perturbation=1e-8, tolerance=1e-12, force_calculator=FORCE_CALCULATOR, softening=0.0):
+def calculate_jacobian_determinant_in_time(integrator_func, n_bodies, time_steps, dt, initial_state=None, masses=None, G=1.0, perturbation=1e-5, tolerance=1e-12, force_calculator=FORCE_CALCULATOR, softening=0.0, central=True):
+    """
+    det of the one-step Jacobian d(x_{t+1})/d(x_t) along the trajectory, by finite differences.
+    The product over all steps is the change of phase-space volume (1 for symplectic integrators).
+
+    central differences with relative step 1e-5 by default: error O(h^2) + O(eps/h).
+    forward differences with 1e-8 were dominated by round-off (~1e-8 per step).
+    """
     dim = 6 * n_bodies # 6 df per body (3 pos + 3 mom)
 
     m = masses if masses is not None else np.ones(n_bodies)
 
     if initial_state is not None:
-        X_H_initial = initial_state.flatten()
+        x = np.asarray(initial_state, dtype=float).flatten()
     else:
         if n_bodies == 2:
             # q1, q2 separated; p1, p2 moderate
@@ -64,56 +71,37 @@ def calculate_jacobian_determinant_in_time(integrator_func, n_bodies, time_steps
             q2 = np.array([+0.5, 0.0, 0.0])
             p1 = np.array([0.0, +0.3, 0.0])
             p2 = np.array([0.0, -0.3, 0.0])
-            X_H_initial = np.concatenate([q1, p1, q2, p2])
+            x = np.concatenate([q1, p1, q2, p2])
         else:
-            X_H_initial = np.random.rand(dim) - 0.5
+            x = np.random.rand(dim) - 0.5
 
-    # Create 6 df * n_bodies copies of the initial state
-    dupe_states = np.tile(X_H_initial, (dim + 1, 1))
-
-    # Scale the perturbation per component relative to state magnitude.
-    nz = np.abs(X_H_initial[X_H_initial != 0])
+    # perturbation per component, relative to its size (median for zero entries)
+    nz = np.abs(x[x != 0])
     median_scale = np.median(nz) if len(nz) > 0 else 1.0
-    scales = np.maximum(np.abs(X_H_initial), median_scale) * perturbation
-    dupe_states[1:, :] += np.diag(scales)
-    
-    # Prepare storage for volume history
-    determinants = np.zeros(time_steps)
-    determinants[0] = 1.0 # Initial volume is 1.0
-    
-    # Change shape to be closer to n_vars (num_bodies, 2 variables - pos or momentum, 3 dimensions, time_steps)
-    current_nvars = dupe_states.reshape(dim + 1, n_bodies, 2, 3)
 
-    def step_forward(state_batch):
-        all_nvars = np.zeros((dim + 1, n_bodies, 2, 3, 2))
-        all_nvars[:, :, :, :, 0] = state_batch # Set initial state for each batch
-        
-        results = []
-        for b in range(dim + 1):
-            out = integrator_func(all_nvars[b], m, 2, dt=dt, G=G, show_progress=False, tolerance=tolerance, force_calculator=force_calculator, softening=softening) # Run for 1 step
-            results.append(out[:, :, :, 1]) # Each output is (n_bodies, 2, 3) at t=1
+    def step_forward(states):
+        # one integrator step for each row of states
+        nv = np.zeros((len(states), n_bodies, 2, 3, 2))
+        nv[..., 0] = states.reshape(len(states), n_bodies, 2, 3)
+        return np.array([
+            integrator_func(nv[b], m, 2, dt=dt, G=G, show_progress=False, tolerance=tolerance,
+                            force_calculator=force_calculator, softening=softening)[..., 1].ravel()
+            for b in range(len(states))
+        ])
 
-        return np.array(results)
-    
+    determinants = np.ones(time_steps)
     for t in range(1, time_steps):
-        propagated_nvars = step_forward(current_nvars)
-        
-        current_unperturbed_state = propagated_nvars[0].flatten()
-        perturbed_states = propagated_nvars[1:].reshape(dim, -1) # Flatten perturbed states to (dim, dim) - each row is a perturbed state vector
-        
-        # Transpose to put change with respect to a given dimension in each column
-        # Divide each column by its own perturbation scale (relative perturbation)
-        jacobian = (perturbed_states - current_unperturbed_state).T / scales
+        scales = np.maximum(np.abs(x), median_scale) * perturbation
+        shifts = np.diag(scales)
+        if central:
+            out = step_forward(np.vstack([x, x + shifts, x - shifts]))
+            jacobian = (out[1:dim + 1] - out[dim + 1:]).T / (2 * scales)
+        else:
+            out = step_forward(np.vstack([x, x + shifts]))
+            jacobian = (out[1:] - out[0]).T / scales
+        determinants[t] = np.linalg.det(jacobian)
+        x = out[0]
 
-        det = np.linalg.det(jacobian)
-        determinants[t] = det
-
-        unperturbed = propagated_nvars[0].flatten()
-        new_states = np.tile(unperturbed, (dim + 1, 1))
-        scales = np.maximum(np.abs(unperturbed), median_scale) * perturbation
-        new_states[1:, :] += np.diag(scales)
-        current_nvars = new_states.reshape(dim + 1, n_bodies, 2, 3)
-        
     return determinants
 
 # --------------------------------------------------------
@@ -175,7 +163,6 @@ def propagate_state(
                 initial_state=initial_state,
                 masses=n_mass,
                 G=G,
-                perturbation=1e-8,
                 softening=softening,
                 force_calculator=force_calculator,
             )

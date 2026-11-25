@@ -87,6 +87,7 @@ Other scripts:
 | --- | --- |
 | `scripts/visualize_npz.py <file.npz>` | Re-create the plots from saved results (`--no-show`, `--no-animate`) |
 | `scripts/run_validation.py` | Compare velocity Verlet with the analytic solutions, including a convergence study |
+| `scripts/jacobian_error_analysis.py` | Finite-difference error of the Jacobian determinant against the step size, and phase-space volume per integrator |
 | `scripts/benchmark_force_calculators.py` | Time the force calculators for increasing N |
 | `scripts/fetch_jpl_scenarios.py` | Download solar system initial conditions from JPL Horizons |
 | `scripts/generate_galaxy_disk.py` | Generate the disk galaxy initial conditions |
