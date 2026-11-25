@@ -14,7 +14,8 @@ from nbody_sim import utils
 def fetch_body(name: str, epoch_iso: str) -> tuple[float, list, list]:
     """Fetch position (m) and momentum (kg*m/s) for `name` at `epoch_iso`.
     
-    Uses JPL Horizons with heliocentric state vectors (@sun).
+    Uses JPL Horizons with heliocentric state vectors (@sun);
+    build_scenario_jpl moves them to the centre-of-mass frame.
     """
     t = Time(epoch_iso, scale="utc")
     jd = t.jd
@@ -57,9 +58,12 @@ def build_scenario_jpl(bodies: list[str], epoch_iso: str, scenario_name: str = "
         positions.append(p)
         momenta.append(q)
     
+    # centre-of-mass frame of the simulated bodies, otherwise the whole system drifts
+    positions, momenta = utils.to_com_frame(masses, positions, momenta)
+
     positions, momenta, masses, dt, length_scale, mass_scale = utils.nondimensionalize(
-        np.array(positions),
-        np.array(momenta),
+        positions,
+        momenta,
         np.array(masses),
         dt=RECOMMENDED_INTEGRATOR_ARGS["dt"],
     )

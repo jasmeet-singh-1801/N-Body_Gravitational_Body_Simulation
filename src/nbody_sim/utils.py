@@ -81,6 +81,16 @@ def load_results_npz(file_path: str):
     
     return dict(data), file_path.stem
 
+def to_com_frame(masses, positions, momenta):
+    """Shift positions and momenta so the centre of mass is at rest in the origin."""
+    m = np.asarray(masses, dtype=float).ravel()
+    q = np.asarray(positions, dtype=float)
+    p = np.asarray(momenta, dtype=float)
+    com = m @ q / m.sum()
+    v_com = p.sum(axis=0) / m.sum()
+    return q - com, p - m[:, None] * v_com
+
+
 # --------------------------------------------------
 # Helpers: perturbing scenarios
 # --------------------------------------------------
