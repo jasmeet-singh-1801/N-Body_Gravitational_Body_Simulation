@@ -22,7 +22,42 @@ from pathlib import Path
 from typing import Optional, Union, Tuple
 
 from nbody_sim import animation
-from nbody_sim.config import FRAME_STEP, PLOT_DIR, ANIMATION_DIR, TRAIL_STEPS, BODIES_PHASE_SPACE, FORCE_CALCULATOR
+from nbody_sim.config import FRAME_STEP, FPS, PLOT_DIR, ANIMATION_DIR, TRAIL_STEPS, BODIES_PHASE_SPACE, FORCE_CALCULATOR
+
+
+# systems with more bodies than this get the disk views instead of per-body trails
+MANY_BODIES = 50
+
+
+def plot_disk_snapshots(n_vars, n_mass, dt, save_path=None, show=True, fractions=(0, 0.025, 0.1, 0.4, 1)):
+    """Face-on snapshots of a many-body system, coloured by initial angle.
+    Snapshot times are fractions of the run; early ones show the winding by differential rotation."""
+    extent = animation.disk_view_extent(n_vars, n_mass)
+    colors = animation.disk_colors(n_vars, n_mass)
+    m = n_mass.ravel()
+    sizes = np.where(m > 10 * np.median(m), 60.0, 4.0)
+    steps = (np.asarray(fractions) * (n_vars.shape[3] - 1)).astype(int)
+
+    fig, axes = plt.subplots(1, len(steps), figsize=(4 * len(steps), 4.4), facecolor="black")
+    for ax, k in zip(axes, steps):
+        ax.set_facecolor("black")
+        ax.scatter(n_vars[:, 0, 0, k], n_vars[:, 0, 1, k], s=sizes, c=colors, linewidths=0)
+        ax.set_xlim(-extent, extent)
+        ax.set_ylim(-extent, extent)
+        ax.set_aspect("equal")
+        ax.set_xticks([])
+        ax.set_yticks([])
+        ax.set_title(f"t = {k * dt:.2f}", color="white")
+    fig.suptitle("Face-on view, colour = initial angle", color="white")
+    fig.tight_layout()
+
+    if save_path:
+        fig.savefig(save_path, dpi=150, facecolor="black")
+        print(f"  Disk snapshots saved to: {save_path}")
+    if show:
+        plt.show()
+    else:
+        plt.close(fig)
 
 
 # ============================================================================
@@ -276,44 +311,6 @@ def plot_initial_configuration(
 
 # Note: Animation is handled by animation.py
 # This function integrates it into the same interface
-def create_animation(
-    n_vars: np.ndarray,
-    n_mass: np.ndarray,
-    dt: float,
-    box_size: float,
-    trail_steps: int = 30,
-    n_colors: Optional[np.ndarray] = None,
-    save_path: Optional[Union[str, Path]] = None,
-    title: str = 'N-Body Simulation',
-):
-    """
-    Wrapper for animation.animate_n_bodies_trail.
-    Keeps consistent interface with other plotting functions.
-    """
-    from .animation import animate_n_bodies_trail
-    
-    # Generate colors if not provided
-    if n_colors is None:
-        import matplotlib as mpl
-        n_colors = mpl.color_sequences["Accent"][0:len(n_vars)]
-
-    if save_path is not None:
-        save_path = Path(save_path)
-        save_path.parent.mkdir(parents=True, exist_ok=True)
-    
-    return animate_n_bodies_trail(
-        n_vars=n_vars,
-        n_mass=n_mass,
-        time_steps=n_vars.shape[3],
-        dt=dt,
-        n_colors=n_colors,
-        box_size=box_size,
-        trail_steps=trail_steps,
-        save_path=save_path,
-        title_text=title,
-    )
-
-
 # ============================================================================
 # 3. TRAJECTORY + AVERAGE POSITION ANALYSIS
 # ============================================================================
@@ -813,22 +810,15 @@ def create_visualizations(
     chosen_integrator: str = "Velocity_Verlet",
     G: float = 1.0,
     tolerance: float = 0.05,
-    box_size: Optional[float] = None,
-    use_color_sequence: bool = True,
     show_plots: bool = True,
     animate: bool = True,
+    body_names: Optional[list] = None,
+    subtitle: str = "",
 ) -> None:
     """
     Create all five plots (and the animation) for one run.
     """
-    if use_color_sequence:
-        n_colors = plt.colormaps["viridis"](np.linspace(0, 1, len(n_mass)))
-    else:
-        norm = plt.Normalize(vmin=np.min(n_mass), vmax=np.max(n_mass))
-        n_colors = plt.colormaps["plasma"](norm(n_mass))
-
-    if box_size is None:
-        box_size = np.max(n_vars[:, 0, :, :time_steps])
+    many_bodies = len(n_mass) > MANY_BODIES
 
     plot_output_dir = PLOT_DIR / run_name
     plot_output_dir.mkdir(parents=True, exist_ok=True)
@@ -848,46 +838,50 @@ def create_visualizations(
     )
 
     if animate:
-        print("\n[2/5] 3D animation")
-        n_vars_frames = n_vars[:, :, :, ::FRAME_STEP]
+        print("\n[2/5] Animation")
         animation_file = ANIMATION_DIR / f"anim_{run_name}.mp4"
         ANIMATION_DIR.mkdir(parents=True, exist_ok=True)
-        animation_args = dict(
-            n_vars=n_vars_frames,
-            n_mass=n_mass,
-            time_steps=n_vars_frames.shape[3],
-            dt=dt * FRAME_STEP,
-            n_colors=n_colors,
-            box_size=box_size,
-            trail_steps=TRAIL_STEPS,
-            title_text=f"{run_name.replace('-', ' ').title()} - Orbital Motion",
-        )
+        args = dict(n_vars=n_vars[:, :, :, ::FRAME_STEP], n_mass=n_mass, dt=dt * FRAME_STEP,
+                    title=animation.pretty_name(run_name), subtitle=subtitle,
+                    hamiltonian=None if hamiltonian is None else hamiltonian[::FRAME_STEP], fps=FPS)
+        if many_bodies:
+            animate_fn = animation.animate_many_bodies
+        else:
+            animate_fn = animation.animate_few_bodies
+            args.update(body_names=body_names, trail_frames=TRAIL_STEPS)
         try:
-            animation.animate_n_bodies_trail(save_path=animation_file, **animation_args)
+            animate_fn(save_path=animation_file, **args)
         except ValueError as e:
             # no ffmpeg installed, pillow can only write gif
             print(f"  MP4 export failed ({e}), writing a GIF instead")
-            animation.animate_n_bodies_trail(save_path=animation_file.with_suffix('.gif'), **animation_args)
+            animate_fn(save_path=animation_file.with_suffix('.gif'), **args)
     else:
         print("\n[2/5] Animation skipped")
 
-    print("\n[3/5] Trajectories and positions")
-    y_variation = np.ptp(n_vars[:, 0, 1, :])
-    plot_plane = 'xz' if y_variation < 1e-10 else 'xy'
-    plot_trajectory_and_averages(
-        n_vars=n_vars,
-        n_mass=n_mass,
-        dt=dt,
-        time_steps=time_steps,
-        plane=plot_plane,
-        save_path=plot_output_dir / "03_trajectory_analysis.png",
-        show=show_plots,
-    )
+    if many_bodies:
+        print("\n[3/5] Disk snapshots")
+        plot_disk_snapshots(n_vars, n_mass, dt, save_path=plot_output_dir / "03_disk_snapshots.png",
+                            show=show_plots)
+    else:
+        print("\n[3/5] Trajectories and positions")
+        y_variation = np.ptp(n_vars[:, 0, 1, :])
+        plot_plane = 'xz' if y_variation < 1e-10 else 'xy'
+        plot_trajectory_and_averages(
+            n_vars=n_vars,
+            n_mass=n_mass,
+            dt=dt,
+            time_steps=time_steps,
+            plane=plot_plane,
+            save_path=plot_output_dir / "03_trajectory_analysis.png",
+            show=show_plots,
+        )
 
     print("\n[4/5] Phase space")
+    # one figure per BODIES_PHASE_SPACE bodies; for many bodies only the first figure
+    shown = slice(BODIES_PHASE_SPACE) if many_bodies else slice(None)
     plot_phase_space_analysis(
-        n_vars=n_vars,
-        n_mass=n_mass,
+        n_vars=n_vars[shown],
+        n_mass=n_mass[shown],
         dt=dt,
         save_path=plot_output_dir / "04_phase_space.png",
         show=show_plots,

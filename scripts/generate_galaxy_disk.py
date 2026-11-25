@@ -1,38 +1,42 @@
+"""
+Initial conditions for a thin exponential disk around a central mass, in the
+spirit of Kuijken & Dubinski (1995), simplified:
+
+- surface density  Sigma(R) = Sigma_0 exp(-R / R_d)  for R_min < R < R_max
+- rotation from the softened central mass plus the exact thin-disk curve (Freeman 1970)
+- random velocities from the Toomre parameter Q, so the disk is locally stable
+- everything shifted to the centre-of-mass frame
+
+Usage: python scripts/generate_galaxy_disk.py
+"""
 import json
 from pathlib import Path
+
 import numpy as np
+from scipy.special import i0, i1, k0, k1
 
 
-def sample_exponential_disk_radii(rng, n, R_d, R_max):
-    """
-    Sample radii from an exponential surface density disk ~ exp(-r/R_d),
-    truncated at R_max.
-    Uses inverse CDF for the 2D exponential disk: p(r) ~ r * exp(-r/R_d).
-    CDF: 1 - exp(-r/R_d) * (1 + r/R_d)
-    """
-    u = rng.uniform(0.0, 1.0, size=n)
-
-    # Invert CDF numerically (simple Newton) for stability
-    r = -R_d * np.log(1 - u + 1e-15)  # good initial guess
-    r = np.clip(r, 0.0, R_max)
-
-    for _ in range(8):
-        x = r / R_d
-        cdf = 1.0 - np.exp(-x) * (1.0 + x)
-        pdf = (r / (R_d * R_d)) * np.exp(-x)  # derivative of CDF
-        r = r - (cdf - u) / (pdf + 1e-12)
-        r = np.clip(r, 0.0, R_max)
-
-    return r
-
-
-def enclosed_mass_exponential_disk(r, M_disk, R_d):
-    """
-    Cumulative mass for exponential disk (2D surface density):
-    M(<r) = M_disk * (1 - exp(-x) * (1 + x)), x = r/R_d
-    """
+def exponential_disk_cdf(r, R_d):
     x = r / R_d
-    return M_disk * (1.0 - np.exp(-x) * (1.0 + x))
+    return 1.0 - np.exp(-x) * (1.0 + x)
+
+
+def sample_radii(rng, n, R_d, R_min, R_max):
+    # inverse cdf on a fine table, restricted to [R_min, R_max]
+    r_tab = np.linspace(R_min, R_max, 10_000)
+    cdf = exponential_disk_cdf(r_tab, R_d)
+    u = rng.uniform(cdf[0], cdf[-1], n)
+    return np.interp(u, cdf, r_tab)
+
+
+def circular_velocity(r, M_central, M_disk, R_d, R_min, R_max, softening, G=1.0):
+    # central mass with plummer softening
+    v2_central = G * M_central * r**2 / (r**2 + softening**2) ** 1.5
+    # thin exponential disk (Freeman 1970), Sigma_0 set by the mass inside [R_min, R_max]
+    sigma_0 = M_disk / (2 * np.pi * R_d**2 * (exponential_disk_cdf(R_max, R_d) - exponential_disk_cdf(R_min, R_d)))
+    y = r / (2 * R_d)
+    v2_disk = 4 * np.pi * G * sigma_0 * R_d * y**2 * (i0(y) * k0(y) - i1(y) * k1(y))
+    return np.sqrt(v2_central + v2_disk), sigma_0
 
 
 def generate_galaxy_disk_scenario(
@@ -41,79 +45,79 @@ def generate_galaxy_disk_scenario(
     M_central=50.0,
     M_disk_total=5.0,
     R_d=1.0,
+    R_min=0.5,
     R_max=5.0,
-    z_sigma=0.02,
-    v_dispersion=0.02,
+    z_scale=0.05,
+    toomre_q=1.5,
+    softening=0.05,
+    dt=2e-3,
+    t_end=10.0,
     G=1.0,
 ):
     rng = np.random.default_rng(seed)
-
-    # Star masses (equal mass for simplicity)
     m_star = M_disk_total / n_stars
-    masses = [M_central] + [m_star] * n_stars
 
-    # Positions
-    r = sample_exponential_disk_radii(rng, n_stars, R_d=R_d, R_max=R_max)
-    theta = rng.uniform(0.0, 2.0 * np.pi, size=n_stars)
+    R = sample_radii(rng, n_stars, R_d, R_min, R_max)
+    phi = rng.uniform(0.0, 2 * np.pi, n_stars)
+    z = rng.normal(0.0, z_scale, n_stars)
 
-    x = r * np.cos(theta)
-    y = r * np.sin(theta)
-    z = rng.normal(0.0, z_sigma, size=n_stars)
+    v_c, sigma_0 = circular_velocity(R, M_central, M_disk_total, R_d, R_min, R_max, softening, G)
 
-    positions = [[0.0, 0.0, 0.0]]  # central mass
-    positions += np.stack([x, y, z], axis=1).tolist()
+    # epicyclic frequency kappa^2 = 2 (v/R) (v/R + dv/dR)
+    dR = 1e-4
+    v_plus, _ = circular_velocity(R + dR, M_central, M_disk_total, R_d, R_min, R_max, softening, G)
+    v_minus, _ = circular_velocity(R - dR, M_central, M_disk_total, R_d, R_min, R_max, softening, G)
+    omega = v_c / R
+    kappa = np.sqrt(2 * omega * (omega + (v_plus - v_minus) / (2 * dR)))
 
-    # Velocities (circular + small dispersion), tangential direction
-    # Use enclosed mass: central + disk enclosed
-    M_enc = M_central + enclosed_mass_exponential_disk(r, M_disk_total, R_d=R_d)
-    v_circ = np.sqrt(G * M_enc / (r + 1e-6))
+    # toomre: Q = sigma_R kappa / (3.36 G Sigma); epicycle ratio sigma_phi / sigma_R = kappa / (2 omega)
+    sigma_R = toomre_q * 3.36 * G * sigma_0 * np.exp(-R / R_d) / kappa
+    sigma_phi = sigma_R * kappa / (2 * omega)
+    # vertical: oscillation in the (dominant) central potential
+    nu = np.sqrt(G * M_central / (R**2 + softening**2) ** 1.5)
+    sigma_z = nu * z_scale
 
-    # Tangential unit vectors: (-sin, cos)
-    vx = -v_circ * np.sin(theta)
-    vy =  v_circ * np.cos(theta)
-    vz = rng.normal(0.0, v_dispersion, size=n_stars)
+    v_R = rng.normal(0.0, sigma_R)
+    v_phi = v_c + rng.normal(0.0, sigma_phi)
+    v_z = rng.normal(0.0, sigma_z)
 
-    # Add small random dispersion in-plane too
-    vx += rng.normal(0.0, v_dispersion, size=n_stars)
-    vy += rng.normal(0.0, v_dispersion, size=n_stars)
+    pos = np.column_stack([R * np.cos(phi), R * np.sin(phi), z])
+    vel = np.column_stack([
+        v_R * np.cos(phi) - v_phi * np.sin(phi),
+        v_R * np.sin(phi) + v_phi * np.cos(phi),
+        v_z,
+    ])
 
-    # Central mass initially at rest
-    velocities = [[0.0, 0.0, 0.0]]
-    velocities += np.stack([vx, vy, vz], axis=1).tolist()
+    masses = np.concatenate([[M_central], np.full(n_stars, m_star)])
+    pos = np.vstack([[0.0, 0.0, 0.0], pos])
+    vel = np.vstack([[0.0, 0.0, 0.0], vel])
 
-    # Convert velocities -> momenta p = m v
-    momenta = [[0.0, 0.0, 0.0]]  # central
-    for i in range(n_stars):
-        momenta.append((m_star * np.array(velocities[i + 1])).tolist())
+    # centre-of-mass frame: no drift, zero total momentum
+    pos -= masses @ pos / masses.sum()
+    vel -= masses @ vel / masses.sum()
 
-    scenario = {
-        "number_of_bodies": 1 + n_stars,
-        "masses": masses,
-        "initial_positions": positions,
-        "initial_momenta": momenta,
+    params = {
+        "seed": seed, "n_stars": n_stars, "M_central": M_central, "M_disk_total": M_disk_total,
+        "R_d": R_d, "R_min": R_min, "R_max": R_max, "z_scale": z_scale, "toomre_q": toomre_q,
     }
-    return scenario
+    return {
+        "number_of_bodies": 1 + n_stars,
+        "masses": masses.tolist(),
+        "initial_positions": pos.tolist(),
+        "initial_momenta": (masses[:, None] * vel).tolist(),
+        "integrator_args": {
+            "dt": dt,
+            "time_steps": round(t_end / dt) + 1,
+            "tolerance": 1e-12,
+            "softening": softening,
+        },
+        "generator": params,
+    }
 
 
 if __name__ == "__main__":
-    scenario_name = "disk-galaxy-sparse"
-
-    scenario = generate_galaxy_disk_scenario(
-        seed=0,
-        n_stars=500,
-        M_central=50.0,
-        M_disk_total=5.0,
-        R_d=1.0,
-        R_max=5.0,
-        z_sigma=0.02,
-        v_dispersion=0.02,
-        G=1.0,
-    )
-
     out_path = Path("assets/galaxy_disk_scenario.json")
-    out_path.parent.mkdir(exist_ok=True)
-
+    scenario = generate_galaxy_disk_scenario()
     with open(out_path, "w") as f:
-        json.dump({scenario_name: scenario}, f, indent=2)
-
-    print(f"Saved scenario '{scenario_name}' to {out_path}")
+        json.dump({"scenarios": {"disk-galaxy-sparse": scenario}}, f, indent=2)
+    print(f"Saved scenario 'disk-galaxy-sparse' to {out_path}")

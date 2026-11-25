@@ -8,7 +8,7 @@ import pytest
 
 matplotlib.use("Agg")
 
-from nbody_sim import graphing, simulation, utils  # noqa: E402
+from nbody_sim import animation, graphing, simulation, utils  # noqa: E402
 from nbody_sim.analytics.three_body import EquilaterTriangleSolution  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -56,13 +56,30 @@ def test_conservation_plot_without_jacobian(run, tmp_path):
     assert (tmp_path / "c.png").exists()
 
 
-def test_mass_coloured_visualizations(run, tmp_path, monkeypatch):
-    monkeypatch.setattr(graphing, "PLOT_DIR", tmp_path)
-    graphing.create_visualizations(
-        **run, jacobian_determinants=None, time_steps=200, run_name="mass",
-        use_color_sequence=False, show_plots=False, animate=False,
-    )
-    assert (tmp_path / "mass" / "05_conservation_laws.png").exists()
+def test_few_body_animation(run, tmp_path):
+    # small 3-body run: planar, names, energy panel
+    frames = run["n_vars"][..., ::20]
+    path = tmp_path / "a.gif"
+    animation.animate_few_bodies(frames, run["n_mass"], run["dt"] * 20, path, title="test",
+                                 body_names=["a", "b", "c"], hamiltonian=run["hamiltonian"][::20])
+    assert path.exists()
+
+
+def test_planar_systems_are_detected():
+    t = np.linspace(0, 2 * np.pi, 50)
+    circle = np.stack([np.cos(t), np.sin(t), np.zeros_like(t)])[None]
+    _, labels, planar = animation.plane_of_motion(circle)
+    assert planar and labels == ["x", "y"]
+    tilted = np.stack([np.cos(t), np.sin(t) * 0.7, np.sin(t) * 0.7])[None]
+    assert animation.plane_of_motion(tilted)[2]  # planar, but not a coordinate plane
+    helix = np.stack([np.cos(t), np.sin(t), t])[None]
+    assert not animation.plane_of_motion(helix)[2]
+
+
+def test_star_is_gold_and_biggest():
+    m = np.array([1.0, 3e-6, 1e-6, 1e-3])
+    assert animation.body_colors(m)[0] == animation.PALETTE[0]
+    assert np.argmax(animation.body_sizes(m)) == 0
 
 
 def test_visualize_npz_script_respects_no_animate(run, tmp_path):

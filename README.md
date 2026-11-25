@@ -90,7 +90,7 @@ Other scripts:
 | `scripts/jacobian_error_analysis.py` | Finite-difference error of the Jacobian determinant against the step size, and phase-space volume per integrator |
 | `scripts/benchmark_force_calculators.py` | Time the force calculators for increasing N |
 | `scripts/fetch_jpl_scenarios.py` | Download solar system initial conditions from JPL Horizons |
-| `scripts/generate_galaxy_disk.py` | Generate the disk galaxy initial conditions |
+| `scripts/generate_galaxy_disk.py` | Generate the disk galaxy: exponential disk, Toomre-stable random velocities, centre-of-mass frame |
 
 ## Outputs
 
@@ -134,8 +134,9 @@ tests/
 
 ## Known limitations
 
-- The disk galaxy scenario has no softening, so close encounters between stars
-  are not resolved at the default time step and energy is not conserved.
+- The disk galaxy has only 200 stars, so close passes between single stars
+  slowly heat the disk (two-body relaxation). More stars need a faster force
+  calculation (Barnes-Hut or parallel Numba).
 - `two-fixed-centers` lists bodies that should stay fixed, but fixed bodies are
   currently not supported, so all three bodies move.
 - The full trajectory is kept in memory, which limits very long runs.

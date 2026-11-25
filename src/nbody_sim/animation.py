@@ -1,116 +1,255 @@
-import numpy as np
-import matplotlib.pyplot as plt
-from mpl_toolkits import mplot3d
+"""
+Animations of simulation results.
+
+animate_few_bodies:  orbits with fading trails. Planar systems are drawn flat,
+                     3D systems with a slowly turning camera.
+animate_many_bodies: face-on and edge-on view for disks, no trails.
+Both are drawn in the centre-of-mass frame and can show the energy error below.
+"""
 import matplotlib.animation as mpl_animation
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.collections import LineCollection
+from mpl_toolkits.mplot3d.art3d import Line3DCollection
 
-def _normalize_colors(n_colors, N: int):
+BACKGROUND = "#0b0d17"
+FOREGROUND = "0.75"
+PALETTE = ["#ffd166", "#4cc9f0", "#f72585", "#80ed99", "#ff9f1c", "#b388ff",
+           "#90e0ef", "#e9ff70", "#ff6b6b", "#c0fdfb"]
+
+
+def pretty_name(name):
+    return name.replace("_", " ").replace("-", " ").strip().title()
+
+
+def body_colors(n_mass):
+    """Distinct bright colours; a dominant body (star) is gold."""
+    m = n_mass.ravel()
+    colors = [PALETTE[(i + 1) % len(PALETTE)] for i in range(len(m))]
+    heaviest = np.argmax(m)
+    if len(m) > 1 and m[heaviest] > 10 * np.median(np.delete(m, heaviest)):
+        colors[heaviest] = PALETTE[0]
+    elif len(m) <= len(PALETTE):
+        colors = PALETTE[:len(m)]
+    return colors
+
+
+def body_sizes(n_mass, smallest=25.0, largest=260.0):
+    """Marker area grows with log mass."""
+    logm = np.log10(n_mass.ravel())
+    if np.ptp(logm) < 1e-12:
+        return np.full(logm.shape, 70.0)
+    return smallest + (largest - smallest) * (logm - logm.min()) / np.ptp(logm)
+
+
+def com_positions(n_vars, n_mass):
+    """Positions (N, 3, T) relative to the centre of mass."""
+    m = n_mass.ravel()
+    q = n_vars[:, 0]
+    return q - np.einsum("i,ijt->jt", m, q)[None] / m.sum()
+
+
+def plane_of_motion(q, flatness=0.05):
     """
-    Make sure the color array matches number of points (N).
-    Supports:
-      - single color (string)
-      - 1D array of length N (numeric values or color names)
-      - 2D array (N,3) or (N,4) for RGB/RGBA
-      - short palettes (e.g. 8 colors) -> repeated to length N
+    Basis (2, 3) of the plane the bodies move in, axis labels, and whether the motion is planar.
+    Uses the principal axes of all positions; if the plane is a coordinate plane its axes are kept.
     """
-    if n_colors is None:
-        # numeric values -> matplotlib colormap
-        return np.arange(N)
+    points = q.transpose(0, 2, 1).reshape(-1, 3)
+    _, s, vt = np.linalg.svd(points - points.mean(axis=0), full_matrices=False)
+    planar = s[2] <= flatness * s[0]
+    normal = vt[2]
+    k = np.argmax(np.abs(normal))
+    if abs(normal[k]) > 0.99:
+        keep = [i for i in range(3) if i != k]
+        basis = np.eye(3)[keep]
+        labels = ["xyz"[i] for i in keep]
+    else:
+        basis = vt[:2]
+        labels = ["in-plane 1", "in-plane 2"]
+    return basis, labels, planar
 
-    # If a single color string like "blue"
-    if isinstance(n_colors, str):
-        return n_colors
 
-    c = np.asarray(n_colors)
+def _style_axis(ax):
+    ax.set_facecolor(BACKGROUND)
+    ax.tick_params(colors=FOREGROUND, labelsize=8)
+    for spine in ax.spines.values():
+        spine.set_color("0.25")
+    ax.xaxis.label.set_color(FOREGROUND)
+    ax.yaxis.label.set_color(FOREGROUND)
 
-    # If shape is (k,) or (k,3) or (k,4) and k != N -> repeat/resize
-    if c.ndim >= 1 and c.shape[0] != N:
-        new_shape = (N,) + c.shape[1:]
-        c = np.resize(c, new_shape)
 
-    return c
-# Function to animate the n bodies and save a file
-def animate_n_bodies_trail(n_vars, n_mass, time_steps, dt, n_colors, box_size, trail_steps, save_path, title_text = 'N-Body Simulation'):
-    
-    # Create an array of the time at each time step
-    t = np.arange(time_steps) * dt
-    # t_range = range(0, time_steps)
-
-    fig, ax = plt.subplots(1,1, figsize = (10, 5), subplot_kw = {'projection' : '3d', 'facecolor' : (.0, .0, .0)})
-
-    # Define the limits of the graphing area
-    ax.set_xlim(-box_size, box_size)
-    ax.set_ylim(-box_size, box_size)
-    ax.set_zlim(-box_size, box_size)
-    # ax.set_xlabel(r"$x$")
-    # ax.set_ylabel(r"$y$")
-    # ax.set_zlabel(r"$z$")
-
-    # Separate the position variables for the bodies
-    x = n_vars[:, 0, 0, 0]
-    y = n_vars[:, 0, 1, 0]
-    z = n_vars[:, 0, 2, 0]
-
-    N = len(x)
-    n_colors = _normalize_colors(n_colors, N)
-
-    # Define the scatter points with the positions of each body at a specific time step
-    graph = ax.scatter(x, y, z, c=n_colors)  # , s=n_size
-
-    # Define a list with a line for each body
-    n_bodies = range(len(n_mass))
-    lines = [ax.plot([],[],[], color = n_colors[n])[0] for n in n_bodies]
-
-    def init():
-        # Define the initial positions for the bodies in the scatterplot
-        graph._offsets3d = (x, y, z)
-        title = ax.set_title(r"$t = 0.00$")
-
-        # Remove grid
-        ax.grid(False)
-
-        # Remove colored planes
-        ax.xaxis.pane.fill = False
-        ax.yaxis.pane.fill = False
-        ax.zaxis.pane.fill = False
-
-        # Remove edges
-        ax.xaxis.pane.set_edgecolor('k')
-        ax.yaxis.pane.set_edgecolor('k')
-        ax.zaxis.pane.set_edgecolor('k')
-
-        # Remove Axis
-        ax.set_axis_off()
-        return graph, title, lines,
+def _energy_panel(fig, rect, t, hamiltonian):
+    """Relative energy error over time; returns a function that moves the cursor to frame i."""
+    ax = fig.add_axes(rect)
+    _style_axis(ax)
+    err = np.abs(hamiltonian - hamiltonian[0]) / max(abs(hamiltonian[0]), 1e-300) + 1e-17
+    ax.semilogy(t, err, color="0.35", lw=0.8)
+    done, = ax.semilogy([], [], color="#4cc9f0", lw=1.2)
+    dot, = ax.semilogy([], [], "o", color="#4cc9f0", ms=4)
+    ax.set_xlim(t[0], t[-1])
+    ax.set_ylabel(r"$|\Delta E / E_0|$", fontsize=9)
+    ax.set_xlabel("t", fontsize=9)
 
     def update(i):
+        done.set_data(t[:i + 1], err[:i + 1])
+        dot.set_data([t[i]], [err[i]])
+        return done, dot
 
-        # Obtain the positions of the bodies at time step i
-        x = n_vars[:, 0, 0, i]
-        y = n_vars[:, 0, 1, i]
-        z = n_vars[:, 0, 2, i]
+    return update
 
-        # Update the scatter points with the positions at time i
-        graph._offsets3d = (x, y, z)
 
-        # Update the title with the current time
-        title = ax.set_title(title_text + r" $t =$"+" {}".format(np.round(t[i], 3)))
+def _titles(fig, title, subtitle):
+    fig.text(0.5, 0.965, title, ha="center", va="top", color="white", fontsize=15, weight="bold")
+    if subtitle:
+        fig.text(0.5, 0.925, subtitle, ha="center", va="top", color=FOREGROUND, fontsize=9)
 
-        # Update the values for the trail of each scatterpoint
-        if i >= trail_steps:
-            start = i - trail_steps
-        else:
-            start = 0
 
-        for n in n_bodies:
-            lines[n].set_xdata(n_vars[n, 0, 0, start:i])
-            lines[n].set_ydata(n_vars[n, 0, 1, start:i])
-            lines[n].set_3d_properties(n_vars[n, 0, 2, start:i])
-
-        return graph, title, lines,
-
-    ani = mpl_animation.FuncAnimation(fig, update, init_func=init, frames=time_steps, interval=50)
-    
+def _save(ani, fig, save_path, fps):
     if save_path is not None:
-        ani.save(save_path, writer='ffmpeg') # for saving the plot as a mp4
+        ani.save(save_path, writer="ffmpeg", fps=fps, dpi=120, savefig_kwargs={"facecolor": BACKGROUND})
+    plt.close(fig)
 
-    plt.show()
+
+def animate_few_bodies(n_vars, n_mass, dt, save_path, title="N-Body Simulation", subtitle="",
+                       body_names=None, hamiltonian=None, trail_frames=200, fps=20):
+    """
+    n_vars are the frames to show (N, 2, 3, F), dt the time between frames.
+    hamiltonian (F,) adds the energy error panel.
+    """
+    q = com_positions(n_vars, n_mass)
+    n_bodies, _, n_frames = q.shape
+    basis, labels, planar = plane_of_motion(q)
+    r = np.linalg.norm(q, axis=1)
+    extent = 1.15 * np.percentile(r, 99.5) if np.any(r > 0) else 1.0
+    colors = body_colors(n_mass)
+    sizes = body_sizes(n_mass)
+    t = np.arange(n_frames) * dt
+
+    fig = plt.figure(figsize=(8, 9.2 if hamiltonian is not None else 8), facecolor=BACKGROUND)
+    main_rect = [0.1, 0.27, 0.8, 0.62] if hamiltonian is not None else [0.08, 0.06, 0.84, 0.83]
+    if planar:
+        ax = fig.add_axes(main_rect)
+        _style_axis(ax)
+        xy = np.einsum("kj,ijt->ikt", basis, q)  # (N, 2, F)
+        ax.set_xlim(-extent, extent)
+        ax.set_ylim(-extent, extent)
+        ax.set_aspect("equal")
+        ax.set_xlabel(labels[0])
+        ax.set_ylabel(labels[1])
+        trails = [ax.add_collection(LineCollection([], linewidths=1.6)) for _ in range(n_bodies)]
+        glow = ax.scatter(xy[:, 0, 0], xy[:, 1, 0], s=sizes * 5, c=colors, alpha=0.15, linewidths=0)
+        core = ax.scatter(xy[:, 0, 0], xy[:, 1, 0], s=sizes, c=colors, linewidths=0, zorder=3)
+        coords = xy
+    else:
+        ax = fig.add_axes(main_rect, projection="3d")
+        ax.set_facecolor(BACKGROUND)
+        ax.set_axis_off()
+        for set_lim in (ax.set_xlim, ax.set_ylim, ax.set_zlim):
+            set_lim(-extent, extent)
+        ax.set_box_aspect((1, 1, 1))
+        trails = [ax.add_collection(Line3DCollection([], linewidths=1.6)) for _ in range(n_bodies)]
+        glow = ax.scatter(*q[:, :, 0].T, s=sizes * 5, c=colors, alpha=0.15, linewidths=0, depthshade=False)
+        core = ax.scatter(*q[:, :, 0].T, s=sizes, c=colors, linewidths=0, depthshade=False)
+        coords = q
+
+    if body_names is not None or n_bodies <= 8:
+        names = [n.title() for n in body_names] if body_names is not None else [f"Body {i + 1}" for i in range(n_bodies)]
+        for name, color in zip(names, colors):
+            ax.plot([], [], "o", color=color, label=name, ms=6)
+        legend = ax.legend(loc="upper right", fontsize=8, frameon=True, labelcolor=FOREGROUND)
+        legend.get_frame().set_facecolor(BACKGROUND)
+        legend.get_frame().set_edgecolor("0.3")
+
+    _titles(fig, title, subtitle)
+    clock = fig.text(0.1, 0.9, "", color=FOREGROUND, family="monospace", fontsize=10)
+    energy = _energy_panel(fig, [0.1, 0.06, 0.8, 0.14], t, hamiltonian) if hamiltonian is not None else None
+    rgba = [np.array(plt.matplotlib.colors.to_rgba(c)) for c in colors]
+    view_azim = ax.azim if not planar else None
+
+    def update(i):
+        start = max(0, i - trail_frames)
+        fade = np.linspace(0.0, 0.9, max(i - start, 1))
+        for n in range(n_bodies):
+            pts = coords[n, :, start:i + 1].T
+            segments = np.stack([pts[:-1], pts[1:]], axis=1)
+            seg_colors = np.tile(rgba[n], (len(segments), 1))
+            seg_colors[:, 3] = fade[:len(segments)]
+            trails[n].set_segments(segments)
+            trails[n].set_color(seg_colors)
+        if planar:
+            core.set_offsets(coords[:, :, i])
+            glow.set_offsets(coords[:, :, i])
+        else:
+            core._offsets3d = tuple(coords[:, :, i].T)
+            glow._offsets3d = tuple(coords[:, :, i].T)
+            ax.view_init(elev=25, azim=view_azim + 40 * i / max(n_frames - 1, 1))
+        clock.set_text(f"t = {t[i]:.2f}")
+        if energy is not None:
+            energy(i)
+        return trails, core, glow, clock
+
+    ani = mpl_animation.FuncAnimation(fig, update, frames=n_frames, interval=1000 / fps)
+    _save(ani, fig, save_path, fps)
+
+
+def disk_view_extent(n_vars, n_mass):
+    """Plot half-width from the initial distances to the median position (99th percentile)."""
+    q0 = n_vars[:, 0, :, 0]
+    return 1.2 * np.percentile(np.linalg.norm(q0 - np.median(q0, axis=0), axis=1), 99)
+
+
+def disk_colors(n_vars, n_mass):
+    """Colour each body by its initial angle around the heaviest body."""
+    centre = n_vars[np.argmax(n_mass), 0, :, 0]
+    angle = np.arctan2(n_vars[:, 0, 1, 0] - centre[1], n_vars[:, 0, 0, 0] - centre[0])
+    colors = plt.colormaps["hsv"]((angle + np.pi) / (2 * np.pi))
+    m = n_mass.ravel()
+    colors[m > 10 * np.median(m)] = (1.0, 1.0, 1.0, 1.0)  # heavy bodies in white
+    return colors
+
+
+def animate_many_bodies(n_vars, n_mass, dt, save_path, title="N-Body Simulation", subtitle="",
+                        hamiltonian=None, fps=20):
+    """Face-on and edge-on view for systems with many bodies, without trails."""
+    m = n_mass.ravel()
+    q = com_positions(n_vars, n_mass)
+    extent = disk_view_extent(n_vars, n_mass)
+    colors = disk_colors(n_vars, n_mass)
+    sizes = np.where(m > 10 * np.median(m), 70.0, 7.0)
+    t = np.arange(q.shape[2]) * dt
+
+    fig = plt.figure(figsize=(7, 10.2 if hamiltonian is not None else 9), facecolor=BACKGROUND)
+    top_rect, side_rect = ([0.12, 0.38, 0.8, 0.52], [0.12, 0.24, 0.8, 0.12]) if hamiltonian is not None \
+        else ([0.1, 0.25, 0.84, 0.64], [0.1, 0.06, 0.84, 0.16])
+    ax_top = fig.add_axes(top_rect)
+    ax_side = fig.add_axes(side_rect)
+    for ax, ylabel in [(ax_top, "y"), (ax_side, "z")]:
+        _style_axis(ax)
+        ax.set_xlim(-extent, extent)
+        ax.set_ylabel(ylabel)
+        ax.set_aspect("equal")
+    ax_top.set_ylim(-extent, extent)
+    ax_top.tick_params(labelbottom=False)
+    ax_side.set_ylim(-extent / 5, extent / 5)
+    ax_side.set_xlabel("x")
+
+    glow = ax_top.scatter(q[:, 0, 0], q[:, 1, 0], s=sizes * 4, c=colors, alpha=0.12, linewidths=0)
+    top = ax_top.scatter(q[:, 0, 0], q[:, 1, 0], s=sizes, c=colors, linewidths=0)
+    side = ax_side.scatter(q[:, 0, 0], q[:, 2, 0], s=sizes, c=colors, linewidths=0)
+
+    _titles(fig, title, subtitle)
+    clock = fig.text(0.12, 0.905, "", color=FOREGROUND, family="monospace", fontsize=10)
+    fig.text(0.92, 0.905, "colour = initial angle", color=FOREGROUND, fontsize=8, ha="right")
+    energy = _energy_panel(fig, [0.12, 0.05, 0.8, 0.11], t, hamiltonian) if hamiltonian is not None else None
+
+    def update(i):
+        top.set_offsets(q[:, :2, i])
+        glow.set_offsets(q[:, :2, i])
+        side.set_offsets(q[:, ::2, i])
+        clock.set_text(f"t = {t[i]:.2f}")
+        if energy is not None:
+            energy(i)
+        return top, glow, side, clock
+
+    ani = mpl_animation.FuncAnimation(fig, update, frames=q.shape[2], interval=1000 / fps)
+    _save(ani, fig, save_path, fps)

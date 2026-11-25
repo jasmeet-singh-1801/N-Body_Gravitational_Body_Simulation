@@ -17,6 +17,7 @@ DEFAULT_INTEGRATOR_ARGS = {
     "time_steps": 1000,
 }
 SKIP_JACOBIAN_COMPUTATION = False  # Set to False to compute Jacobian determinants (can be slow for large simulations)
+JACOBIAN_MAX_BODIES = 10  # jacobian needs 6N+1 runs per step, skipped above this
 
 # P3M parameters
 GRID_SIZE = 32                    # Grid size
@@ -44,7 +45,7 @@ SHOW_PROGRESS_BAR = True             # Set to True to show progress bars
 ANIMATE = True            # If False, it does not animate the simulation
 GENERATE_PLOTS = True     # If False, it does not plot the values (used for debugging)
 
-TRAIL_STEPS = 200           # Recommended "figure-8" : 200
+TRAIL_STEPS = 200           # trail length in animation frames
 FRAME_STEP = 10              # consider every Nth frame for animation
 FPS = 20                    # frames per second (interval = 1000 / FPS ms)
 BODIES_PHASE_SPACE = 5      # Number of bodies to show in each phase-space graph (Max recommended: 5)

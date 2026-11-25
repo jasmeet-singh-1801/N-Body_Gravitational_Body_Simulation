@@ -95,9 +95,10 @@ def main():
             run_name=run_name,
             tolerance=integrator_args.get("tolerance", 0.0),
             chosen_integrator=args.integrator,
-            use_color_sequence=True,
             show_plots=not args.no_show,
             animate=not args.no_animate,
+            body_names=scenarios.body_names(args.scenario),
+            subtitle=f"{args.integrator} · {args.force} · dt = {integrator_args['dt']:g}",
         )
 
 

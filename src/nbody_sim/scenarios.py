@@ -73,6 +73,16 @@ def consult_scenario(
     raise ValueError(msg + (f". Last error: {last_err}" if last_err else ""))
 
 
+def body_names(scenario_name):
+    """Body names stored with a scenario (JPL data), or None."""
+    for path in sorted(config.ASSETS_DIR.glob("*.json")):
+        with open(path, "r", encoding="utf-8") as f:
+            sc = json.load(f).get("scenarios", {}).get(scenario_name)
+        if sc is not None:
+            return sc.get("body_names")
+    return None
+
+
 def list_scenarios():
     """Names of all scenarios in the asset files, plus "random"."""
     names = []

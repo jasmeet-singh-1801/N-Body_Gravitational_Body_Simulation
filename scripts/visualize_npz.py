@@ -99,7 +99,6 @@ def main():
         chosen_integrator=integrator,
         G=G,
         tolerance=tolerance,
-        use_color_sequence=True,
         show_plots=show_plots,
         animate=do_animate,
     )

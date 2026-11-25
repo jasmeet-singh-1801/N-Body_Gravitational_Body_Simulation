@@ -150,7 +150,10 @@ def propagate_state(
     h, k, p = total_energy(
         n_vars_out, n_mass, time_steps, G, softening
     )
-    jacobian_determinants = np.full_like(h, 1.0)
+    jacobian_determinants = None  # not computed
+    if not skip_jacobian and len(n_mass) > config.JACOBIAN_MAX_BODIES:
+        print(f"  Jacobian skipped: {len(n_mass)} bodies > JACOBIAN_MAX_BODIES ({config.JACOBIAN_MAX_BODIES})")
+        skip_jacobian = True
     if not skip_jacobian:
         try:
             initial_state = n_vars_out[:, :, :, 0]
@@ -168,8 +171,6 @@ def propagate_state(
             )
         except Exception as e:
             print(f"⚠ Jacobian determinant computation failed: {e}")
-    else:
-        jacobian_determinants = np.full_like(h, 1.0)
 
 
     if save_results:
