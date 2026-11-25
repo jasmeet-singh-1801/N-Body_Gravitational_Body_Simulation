@@ -1,16 +1,19 @@
 import numpy as np
-from nbody_sim.analytics.three_body import EulerCollinearSolution, EquilaterTriangleSolution, TwoFixedCentersSolution
+import pytest
+
+from nbody_sim.analytics.three_body import EquilaterTriangleSolution, EulerCollinearSolution
 from nbody_sim.analytics.two_body import TwoBodySolution
 
+
 class TestExactSolutions:
-    
+
     def test_euler_collinear_match(self, integrator, integrator_args, init_n_vars):
         m = np.array([10.0, 1.0, 5.0])
         solver = EulerCollinearSolution()
-        
+
         n_vars_truth = solver.generate_analytical_trajectory(
-            m, R=2.0, G=integrator_args["G"], 
-            time_steps=integrator_args["time_steps"], 
+            m, R=2.0, G=integrator_args["G"],
+            time_steps=integrator_args["time_steps"],
             dt=integrator_args["dt"]
         )
 
@@ -27,10 +30,10 @@ class TestExactSolutions:
     def test_lagrange_equilateral_match(self, integrator, integrator_args, init_n_vars):
         m = np.array([1.0, 1.0, 1.0])
         solver = EquilaterTriangleSolution()
-        
+
         n_vars_truth = solver.generate_analytical_trajectory(
-            m, d=1.0, G=integrator_args["G"], 
-            time_steps=integrator_args["time_steps"], 
+            m, d=1.0, G=integrator_args["G"],
+            time_steps=integrator_args["time_steps"],
             dt=integrator_args["dt"]
         )
 
@@ -44,124 +47,34 @@ class TestExactSolutions:
 
         assert np.allclose(pos_sim, pos_truth, rtol=1e-3, atol=1e-3)
 
-    def test_two_body_halley_style_match(self, integrator, integrator_args, init_n_vars):
-        m = np.array([1.0, 1.0])
-        solver = TwoBodySolution()
-
-        dt = integrator_args["dt"]
+    @pytest.mark.parametrize(
+        "masses, positions, momenta",
+        [
+            pytest.param([1.0, 1.0], [[-1, 0, 0], [1, 0, 1]], [[0, -0.3, 0], [0, 0.3, 0]], id="halley-style"),
+            pytest.param([10.0, 0.1], [[0, 0, 0], [4, 0, 0]], [[0, 0, 0], [0, 0.12, 0]], id="sun-planet"),
+            pytest.param([1.0, 1.0], [[-1, 0, 0], [1, 0, 0]], [[0, -0.70710678, 0], [0, 0.70710678, 0]], id="parabolic"),
+            pytest.param([1.0, 1.0], [[-5, 2, 0], [5, -2, 0]], [[0.8, 0, 0], [-0.8, 0, 0]], id="hyperbolic"),
+        ],
+    )
+    def test_two_body_match(self, integrator, integrator_args, masses, positions, momenta):
+        m = np.array(masses)
         time_steps = integrator_args["time_steps"]
-        time_points = np.linspace(0, time_steps * dt, time_steps + 1)
 
-        n_vars_init = np.zeros((len(m), 2, 3, len(time_points)))
-        n_vars_init[0, 0, :, 0] = [-1, 0, 0]
-        n_vars_init[1, 0, :, 0] = [1, 0, 1]
-        n_vars_init[0, 1, :, 0] = [0, -0.3, 0]
-        n_vars_init[1, 1, :, 0] = [0, 0.3, 0]
+        # TwoBodySolution fills time_steps + 1 columns (t = 0 ... time_steps * dt),
+        # and it writes into the array it is given, so it gets its own copy.
+        initial = np.zeros((2, 2, 3, time_steps + 1))
+        initial[:, 0, :, 0] = positions
+        initial[:, 1, :, 0] = momenta
 
-        n_vars_truth = solver.generate_analytical_trajectory(
-            time_steps=integrator_args["time_steps"],
+        n_vars_truth = TwoBodySolution().generate_analytical_trajectory(
+            time_steps=time_steps,
             dt=integrator_args["dt"],
-            vars_=n_vars_init,
-            mass=m
+            vars_=initial.copy(),
+            mass=m,
         )
 
-        n_vars_sim = n_vars_init.copy()
-        n_vars_sim = integrator(
-            n_vars_sim, m, **integrator_args
-        )
-
-        pos_sim = n_vars_sim[:, 0, :, -1]
-        pos_truth = n_vars_truth[:, 0, :, -1]
-
-        assert np.allclose(pos_sim, pos_truth, rtol=1e-3, atol=1e-3)
-
-    def test_two_body_sun_planet_match(self, integrator, integrator_args, init_n_vars):
-        m = np.array([10.0, 0.1])
-        solver = TwoBodySolution()
-
-        dt = integrator_args["dt"]
-        time_steps = integrator_args["time_steps"]
-        time_points = np.linspace(0, time_steps * dt, time_steps + 1)
-
-        n_vars_init = np.zeros((len(m), 2, 3, len(time_points)))
-        n_vars_init[0, 0, :, 0] = [0, 0, 0]
-        n_vars_init[1, 0, :, 0] = [4, 0, 0]
-        n_vars_init[0, 1, :, 0] = [0, 0, 0]
-        n_vars_init[1, 1, :, 0] = [0, 0.12, 0]
-
-        n_vars_truth = solver.generate_analytical_trajectory(
-            time_steps=integrator_args["time_steps"],
-            dt=integrator_args["dt"],
-            vars_=n_vars_init,
-            mass=m
-        )
-
-        n_vars_sim = n_vars_init.copy()
-        n_vars_sim = integrator(
-            n_vars_sim, m, **integrator_args
-        )
-
-        pos_sim = n_vars_sim[:, 0, :, -1]
-        pos_truth = n_vars_truth[:, 0, :, -1]
-
-        assert np.allclose(pos_sim, pos_truth, rtol=1e-3, atol=1e-3)
-
-    def test_two_body_parabolic_match(self, integrator, integrator_args, init_n_vars):
-        m = np.array([1.0, 1.0])
-        solver = TwoBodySolution()
-
-        dt = integrator_args["dt"]
-        time_steps = integrator_args["time_steps"]
-        time_points = np.linspace(0, time_steps * dt, time_steps + 1)
-
-        n_vars_init = np.zeros((len(m), 2, 3, len(time_points)))
-        n_vars_init[0, 0, :, 0] = [-1, 0, 0]
-        n_vars_init[1, 0, :, 0] = [1, 0, 0]
-        n_vars_init[0, 1, :, 0] = [0, -0.70710678, 0]
-        n_vars_init[1, 1, :, 0] = [0, 0.70710678, 0]
-
-        n_vars_truth = solver.generate_analytical_trajectory(
-            time_steps=integrator_args["time_steps"],
-            dt=integrator_args["dt"],
-            vars_=n_vars_init,
-            mass=m
-        )
-
-        n_vars_sim = n_vars_init.copy()
-        n_vars_sim = integrator(
-            n_vars_sim, m, **integrator_args
-        )
-
-        pos_sim = n_vars_sim[:, 0, :, -1]
-        pos_truth = n_vars_truth[:, 0, :, -1]
-
-        assert np.allclose(pos_sim, pos_truth, rtol=1e-3, atol=1e-3)
-
-    def test_two_body_hyperbolic_match(self, integrator, integrator_args, init_n_vars):
-        m = np.array([1.0, 1.0])
-        solver = TwoBodySolution()
-
-        dt = integrator_args["dt"]
-        time_steps = integrator_args["time_steps"]
-        time_points = np.linspace(0, time_steps * dt, time_steps + 1)
-
-        n_vars_init = np.zeros((len(m), 2, 3, len(time_points)))
-        n_vars_init[0, 0, :, 0] = [-5, 2, 0]
-        n_vars_init[1, 0, :, 0] = [5, -2, 0]
-        n_vars_init[0, 1, :, 0] = [0.8, 0, 0]
-        n_vars_init[1, 1, :, 0] = [-0.8, 0, 0]
-
-        n_vars_truth = solver.generate_analytical_trajectory(
-            time_steps=integrator_args["time_steps"],
-            dt=integrator_args["dt"],
-            vars_=n_vars_init,
-            mass=m
-        )
-
-        n_vars_sim = n_vars_init.copy()
-        n_vars_sim = integrator(
-            n_vars_sim, m, **integrator_args
-        )
+        sim_args = {**integrator_args, "time_steps": time_steps + 1}
+        n_vars_sim = integrator(initial.copy(), m, **sim_args)
 
         pos_sim = n_vars_sim[:, 0, :, -1]
         pos_truth = n_vars_truth[:, 0, :, -1]
