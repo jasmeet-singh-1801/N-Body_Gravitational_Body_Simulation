@@ -27,6 +27,12 @@ Distances below `tolerance` are clamped to `tolerance` when forces are
 computed. This only prevents division by zero; it is not gravitational
 softening.
 
+Optional Plummer softening $\varepsilon$ replaces $r$ by $\sqrt{r^2 + \varepsilon^2}$
+in both the forces and the potential energy, so the softened energy is still
+conserved. Set it with `"softening"` in a scenario's `integrator_args`
+(default 0). It is meant for many-body runs like the galaxy, where close
+encounters are not the physics of interest. P3M does not support it yet.
+
 ## Features
 
 - Integrators: velocity Verlet (2nd order, symplectic), symplectic Euler

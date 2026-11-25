@@ -14,6 +14,7 @@ def save_results_npz(
     dt: float,
     G: float,
     tolerance: float,
+    softening: float = 0.0,
     n_mass: np.ndarray,
     n_vars: np.ndarray,
     hamiltonian: np.ndarray | None = None,
@@ -46,6 +47,7 @@ def save_results_npz(
         integrator=str(integrator),
         force_calculator=str(force_calculator),
         tolerance=float(tolerance),
+        softening=float(softening),
         masses=np.asarray(n_mass),
         n_vars=np.asarray(n_vars),
     )

@@ -27,7 +27,7 @@ INTEGRATORS = {
 }
 
 # Calculate the Hamiltonian of the System
-def total_energy(n_vars, n_mass, time_steps, G=1):
+def total_energy(n_vars, n_mass, time_steps, G=1, softening=0.0):
     n_mass = n_mass.reshape(-1, 1)  # (N, 1)
     kinetic_energy = np.zeros(time_steps)
     potential_energy = np.zeros(time_steps)
@@ -40,6 +40,7 @@ def total_energy(n_vars, n_mass, time_steps, G=1):
         diff = pos[:, np.newaxis, :] - pos[np.newaxis, :, :]  # (N, N, 3)
         dist = np.linalg.norm(diff, axis=-1)  # (N, N)
 
+        dist = np.hypot(dist, softening)  # same softened potential as the forces
         np.fill_diagonal(dist, np.inf)  # avoid division by zero
 
         pe_matrix = -G * (n_mass @ n_mass.T) / dist
@@ -49,7 +50,7 @@ def total_energy(n_vars, n_mass, time_steps, G=1):
     return hamiltonian, kinetic_energy, potential_energy
 
 
-def calculate_jacobian_determinant_in_time(integrator_func, n_bodies, time_steps, dt, initial_state=None, masses=None, G=1.0, perturbation=1e-8, tolerance=1e-12, force_calculator=FORCE_CALCULATOR):
+def calculate_jacobian_determinant_in_time(integrator_func, n_bodies, time_steps, dt, initial_state=None, masses=None, G=1.0, perturbation=1e-8, tolerance=1e-12, force_calculator=FORCE_CALCULATOR, softening=0.0):
     dim = 6 * n_bodies # 6 df per body (3 pos + 3 mom)
 
     m = masses if masses is not None else np.ones(n_bodies)
@@ -89,7 +90,7 @@ def calculate_jacobian_determinant_in_time(integrator_func, n_bodies, time_steps
         
         results = []
         for b in range(dim + 1):
-            out = integrator_func(all_nvars[b], m, 2, dt=dt, G=G, show_progress=False, tolerance=tolerance, force_calculator=force_calculator) # Run for 1 step
+            out = integrator_func(all_nvars[b], m, 2, dt=dt, G=G, show_progress=False, tolerance=tolerance, force_calculator=force_calculator, softening=softening) # Run for 1 step
             results.append(out[:, :, :, 1]) # Each output is (n_bodies, 2, 3) at t=1
 
         return np.array(results)
@@ -127,6 +128,7 @@ def propagate_state(
     save_results: bool = True,
     skip_jacobian: bool = False,
     is_perturbed: bool = False,
+    softening: float = 0.0,
 ) -> dict:
     """
     Propagate the system state with specified integrator and return results.
@@ -145,12 +147,13 @@ def propagate_state(
         time_steps=time_steps,
         dt=dt,
         G=G,
-        tolerance=tolerance
+        tolerance=tolerance,
+        softening=softening,
     )
     
     # Compute energies
     h, k, p = total_energy(
-        n_vars_out, n_mass, time_steps, G
+        n_vars_out, n_mass, time_steps, G, softening
     )
     jacobian_determinants = np.full_like(h, 1.0)
     if not skip_jacobian:
@@ -166,6 +169,7 @@ def propagate_state(
                 masses=n_mass,
                 G=G,
                 perturbation=1e-8,
+                softening=softening,
             )
         except Exception as e:
             print(f"⚠ Jacobian determinant computation failed: {e}")
@@ -187,6 +191,7 @@ def propagate_state(
                 dt=dt,
                 G=G,
                 tolerance=tolerance,
+                softening=softening,
                 n_mass=n_mass,
                 n_vars=n_vars_out,
                 hamiltonian=h,

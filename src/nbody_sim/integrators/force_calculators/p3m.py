@@ -356,10 +356,12 @@ def short_range_pp_acceleration(pos0, masses, G, tolerance, r_cut, alpha):
     return acc
 
 
-def calculate_forces(positions, masses, G=G, tolerance=DEFAULT_INTEGRATOR_ARGS['tolerance'], grid_size=GRID_SIZE, **kwargs):
+def calculate_forces(positions, masses, G=G, tolerance=DEFAULT_INTEGRATOR_ARGS['tolerance'], grid_size=GRID_SIZE, softening=0.0, **kwargs):
     """
     Calculate gravitational forces using P3M method.
     """
+    if softening:
+        raise NotImplementedError("p3m does not support softening yet")
     if masses.ndim == 2:
         masses = masses.flatten()
 

@@ -10,7 +10,7 @@ except ImportError:
 
 
 @njit
-def _calculate_forces(positions, masses, G, tolerance):
+def _calculate_forces(positions, masses, G, tolerance, softening):
     N = positions.shape[0]
     accel = np.zeros_like(positions)
 
@@ -19,7 +19,7 @@ def _calculate_forces(positions, masses, G, tolerance):
             if i != j:
                 diff = positions[j] - positions[i]
 
-                dist = np.sqrt(diff[0]**2 + diff[1]**2 + diff[2]**2)
+                dist = np.sqrt(diff[0]**2 + diff[1]**2 + diff[2]**2 + softening**2)
                 if dist < tolerance:
                     dist = tolerance
 
@@ -31,7 +31,7 @@ def _calculate_forces(positions, masses, G, tolerance):
     return accel
 
 
-def calculate_forces(positions, masses, G=1.0, tolerance=1e-10):
+def calculate_forces(positions, masses, G=1.0, tolerance=1e-10, softening=0.0):
     """
     Calculate gravitational accelerations using Numba JIT compilation.
     """
@@ -43,4 +43,4 @@ def calculate_forces(positions, masses, G=1.0, tolerance=1e-10):
     if masses.ndim == 2:
         masses = masses.flatten()
 
-    return _calculate_forces(positions, masses, G, tolerance)
+    return _calculate_forces(positions, masses, G, tolerance, float(softening))

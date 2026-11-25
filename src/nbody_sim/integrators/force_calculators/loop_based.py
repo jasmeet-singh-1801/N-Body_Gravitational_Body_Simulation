@@ -1,7 +1,7 @@
 import numpy as np
 
 
-def calculate_forces(positions, masses, G=1.0, tolerance=1e-10):
+def calculate_forces(positions, masses, G=1.0, tolerance=1e-10, softening=0.0):
     """
     Calculate gravitational accelerations using pure Python loops.
     """
@@ -16,7 +16,7 @@ def calculate_forces(positions, masses, G=1.0, tolerance=1e-10):
             if i != j:
                 diff = positions[j] - positions[i]
 
-                dist = np.sqrt(diff[0]**2 + diff[1]**2 + diff[2]**2)
+                dist = np.sqrt(diff[0]**2 + diff[1]**2 + diff[2]**2 + softening * softening)
                 dist = max(dist, tolerance)
 
                 accel[i] += G * masses[j] * diff / (dist**3)
