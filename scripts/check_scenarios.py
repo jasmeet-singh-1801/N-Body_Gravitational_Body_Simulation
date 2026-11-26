@@ -25,7 +25,7 @@ OUT = Path("outputs/checks")
 
 def check(name):
     n_vars, m, args = scenarios.consult_scenario(name)
-    force = scenarios.recommended_force_calculator(name) or "vectorized"
+    force = scenarios.recommended_force_calculator(name) or config.FORCE_CALCULATOR
     t0 = time.perf_counter()
     out = velocity_verlet_integrator(n_vars.copy(), m, n_vars.shape[-1], G=1.0, show_progress=False,
                                      force_calculator=force, **args)

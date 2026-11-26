@@ -11,6 +11,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.collections import LineCollection
 from mpl_toolkits.mplot3d.art3d import Line3DCollection
+from tqdm import tqdm
+
+from nbody_sim.config import SHOW_PROGRESS_BAR
 
 BACKGROUND = "#0b0d17"
 FOREGROUND = "0.75"
@@ -111,9 +114,14 @@ def _titles(fig, title, subtitle):
         fig.text(0.5, 0.925, subtitle, ha="center", va="top", color=FOREGROUND, fontsize=9)
 
 
-def _save(ani, fig, save_path, fps, show):
+def _save(ani, fig, save_path, fps, show, n_frames):
     if save_path is not None:
-        ani.save(save_path, writer="ffmpeg", fps=fps, dpi=120, savefig_kwargs={"facecolor": BACKGROUND})
+        # rendering can take minutes for many bodies, so show how far it is
+        bar = tqdm(total=n_frames, desc="  rendering frames", unit="frame") if SHOW_PROGRESS_BAR else None
+        ani.save(save_path, writer="ffmpeg", fps=fps, dpi=120, savefig_kwargs={"facecolor": BACKGROUND},
+                 progress_callback=(lambda i, n: bar.update(1)) if bar else None)
+        if bar:
+            bar.close()
     if show:
         plt.show()  # plays the animation in a window
     plt.close(fig)
@@ -207,7 +215,7 @@ def animate_few_bodies(n_vars, n_mass, dt, save_path, title="N-Body Simulation",
         return trails, halos, core, glow, clock
 
     ani = mpl_animation.FuncAnimation(fig, update, frames=n_frames, interval=1000 / fps)
-    _save(ani, fig, save_path, fps, show)
+    _save(ani, fig, save_path, fps, show, n_frames)
 
 
 def disk_view_extent(n_vars, n_mass):
@@ -286,4 +294,4 @@ def animate_many_bodies(n_vars, n_mass, dt, save_path, title="N-Body Simulation"
         return streaks, top, glow, side, clock
 
     ani = mpl_animation.FuncAnimation(fig, update, frames=q.shape[2], interval=1000 / fps)
-    _save(ani, fig, save_path, fps, show)
+    _save(ani, fig, save_path, fps, show, q.shape[2])

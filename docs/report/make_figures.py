@@ -487,7 +487,7 @@ def barnes_hut():
         f(pos, m, 1.0, 1e-12, **kw)
         return time.perf_counter() - t0
 
-    limits = {"vectorized": 3000, "numba": 10000, "p3m": 1000, "barnes-hut": 100000}
+    limits = {"vectorized": 3000, "numba": 10000, "p3m": 100000, "barnes-hut": 100000}
     ns = [100, 300, 1000, 3000, 10000, 30000, 100000]
     times = {}
     for name, n_max in limits.items():
@@ -507,7 +507,7 @@ def barnes_hut():
         med.append(np.median(err))
         p99.append(np.percentile(err, 99))
         cost.append(timed(bh, pos, m, softening=0.05, theta=th) / times["numba"][10000])
-    force = m[:, None] * bh(pos, m, 1.0, 1e-12, softening=0.05)
+    force = m[:, None] * bh(pos, m, 1.0, 1e-12, softening=0.05, remove_net_force=False)
     num("bhMomentum", np.linalg.norm(force.sum(0)) / np.abs(force).sum(), ".0e")
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.2))
@@ -534,10 +534,11 @@ def barnes_hut():
     num("bhSlope", slopes["barnes-hut"], ".2f")
     num("directSlope", slopes["numba"], ".2f")
     num("bhTenK", times["barnes-hut"][10000] * 1e3, ".0f")
-    num("directTenK", times["numba"][10000], ".1f")
+    num("directTenK", times["numba"][10000] * 1e3, ".0f")
     num("bhHundredK", times["barnes-hut"][100000], ".1f")
     num("bhSpeedup", times["numba"][10000] / times["barnes-hut"][10000], ".0f")
-    num("pmThousand", times["p3m"][1000], ".1f")
+    num("pmThousand", times["p3m"][1000] * 1e3, ".0f")
+    num("pmSlope", slopes["p3m"], ".2f")
     num("directThousand", times["numba"][1000] * 1e3, ".0f")
     num("bhMedHalf", med[thetas.index(0.5)], ".1e")
     num("bhPHalf", p99[thetas.index(0.5)], ".1e")
@@ -595,8 +596,8 @@ def big_galaxy():
     num("bigZstart", out[1:, 0, 2, 0].std(), ".3f")
     num("bigZend", out[1:, 0, 2, -1].std(), ".3f")
     num("sparseZend", o_s[1:, 0, 2, -1].std(), ".2f")
-    num("bigP", np.linalg.norm(out[:, 1].sum(0), axis=0).max(), ".2f")
-    num("bigComDrift", np.linalg.norm(out[:, 1].sum(0), axis=0).max() / m.sum() * 10, ".3f")
+    num("bigP", np.linalg.norm(out[:, 1].sum(0), axis=0).max(), ".0e")
+    num("bigComDrift", np.linalg.norm(out[:, 1].sum(0), axis=0).max() / m.sum() * 10, ".0e")
 
 # ---------------------------------------------------------------- validation script, old and new
 def validation():
@@ -673,6 +674,343 @@ def validation():
         fig.savefig(OUT / "validation_before_after.png", dpi=170)
         plt.close(fig)
 
+# ---------------------------------------------------------------- phase 2: speed
+def parallel():
+    print("parallel")
+    import numba
+
+    from nbody_sim.integrators.force_calculators import barnes_hut as bh_new
+    from nbody_sim.integrators.force_calculators import numba_jit as direct_new
+
+    def load(name, path):
+        spec = importlib.util.spec_from_file_location(name, path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    with tempfile.TemporaryDirectory() as tmp:
+        src = subprocess.run(["git", "show", f"{OLD}:src/nbody_sim/integrators/force_calculators/numba_jit.py"],
+                             capture_output=True, text=True, check=True).stdout
+        (Path(tmp) / "direct_old.py").write_text(src.replace("@njit", "@njit(cache=False)"))
+        direct_old = load("direct_old", Path(tmp) / "direct_old.py")
+    bh_old = load("bh_phase1", Path("docs/report/reference/barnes_hut_phase1.py"))
+
+    def cloud(n):
+        rng = np.random.default_rng(0)
+        return rng.standard_normal((n, 3)), np.full(n, 1.0 / n)
+
+    def timings(f, pos, m, reps, **kw):
+        # the course version of the direct sum has no softening argument, so it is timed without
+        f(pos, m, 1.0, 1e-12, **kw)
+        out = []
+        for _ in range(reps):
+            t0 = time.perf_counter()
+            f(pos, m, 1.0, 1e-12, **kw)
+            out.append(time.perf_counter() - t0)
+        return min(out), max(out)
+
+    rows = []
+    for label, old, new, n, reps, kw in [("direct sum", direct_old, direct_new, 1000, 5, {}),
+                                         ("direct sum", direct_old, direct_new, 10000, 2, {}),
+                                         ("Barnes--Hut", bh_old, bh_new, 10000, 5, {"softening": 0.05}),
+                                         ("Barnes--Hut", bh_old, bh_new, 100000, 3, {"softening": 0.05})]:
+        pos, m = cloud(n)
+        t_old = timings(old.calculate_forces, pos, m, reps, **kw)[0]
+        numba.set_num_threads(1)
+        t_one = timings(new.calculate_forces, pos, m, reps, **kw)[0]
+        numba.set_num_threads(numba.config.NUMBA_NUM_THREADS)
+        t_all = timings(new.calculate_forces, pos, m, reps, **kw)[0]
+        rows.append(f"{label} & {n} & {t_old * 1e3:.0f} & {t_one * 1e3:.0f} & {t_all * 1e3:.0f} & "
+                    f"{t_old / t_all:.0f}$\\times$ \\\\")
+    NUMBERS["speedTable"] = "\n".join(rows)
+
+    # thread scaling, fastest and slowest of the repeats
+    threads = [1, 2, 4, 8]
+    scaling = {}
+    for label, f, n, reps in [("direct sum, N = 10^4", direct_new.calculate_forces, 10000, 3),
+                              ("Barnes-Hut, N = 10^5", bh_new.calculate_forces, 100000, 3)]:
+        pos, m = cloud(n)
+        res = []
+        for k in threads:
+            numba.set_num_threads(k)
+            res.append(timings(f, pos, m, reps, softening=0.05))
+        numba.set_num_threads(numba.config.NUMBA_NUM_THREADS)
+        scaling[label] = res
+    num("scaleDirect", scaling["direct sum, N = 10^4"][0][0] / scaling["direct sum, N = 10^4"][-1][0], ".1f")
+    num("scaleBH", scaling["Barnes-Hut, N = 10^5"][0][0] / scaling["Barnes-Hut, N = 10^5"][-1][0], ".1f")
+    num("scaleSpread", max(r[1] / r[0] for res in scaling.values() for r in res), ".1f")
+
+    # time per tree interaction, before (unsorted) and after sorting, one thread
+    ns_list, per_old, per_new, inter = [1000, 10000, 100000], [], [], []
+    numba.set_num_threads(1)
+    for n in ns_list:
+        pos, m = cloud(n)
+        count = bh_old.count_interactions(pos, m).sum()
+        reps = 3 if n < 100000 else 2
+        per_old.append(timings(bh_old.calculate_forces, pos, m, reps, softening=0.05)[0] / count * 1e9)
+        per_new.append(timings(bh_new.calculate_forces, pos, m, reps, softening=0.05)[0] / count * 1e9)
+        inter.append(count / n)
+    numba.set_num_threads(numba.config.NUMBA_NUM_THREADS)
+    num("nsOldSmall", per_old[0], ".0f")
+    num("nsOldLarge", per_old[-1], ".0f")
+    num("nsNewLarge", per_new[-1], ".0f")
+    num("interSmall", inter[0], ".0f")
+    num("interLarge", inter[-1], ".0f")
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.2))
+    for label, res in scaling.items():
+        best = np.array([r[0] for r in res])
+        worst = np.array([r[1] for r in res])
+        ax1.errorbar(threads, best[0] / best, yerr=[np.zeros(4), best[0] / best - best[0] / worst],
+                     fmt="o-", capsize=3, label=label)
+    ax1.plot(threads, threads, "k:", lw=1, label="ideal")
+    ax1.axvline(4, color="0.6", lw=1, ls="--")
+    ax1.text(4.1, 1.2, "4 physical cores", fontsize=8, color="0.4")
+    ax1.set_xlabel("threads")
+    ax1.set_ylabel("speed-up against 1 thread")
+    ax1.set_title("Thread scaling (bars: slowest repeat)")
+    ax1.legend(fontsize=8)
+    ax2.semilogx(ns_list, per_old, "o-", label="phase 1: bodies in insertion order")
+    ax2.semilogx(ns_list, per_new, "s-", label="phase 2: bodies sorted in tree order")
+    ax2.set_xlabel("number of bodies N")
+    ax2.set_ylabel("ns per interaction, one thread")
+    ax2.set_title("Barnes-Hut: cost of one tree interaction")
+    ax2.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(OUT / "parallel.pdf")
+    plt.close(fig)
+
+# ---------------------------------------------------------------- phase 1 leftovers
+def p3m_fix():
+    print("p3m")
+    from nbody_sim.integrators.force_calculators import numba_jit, p3m
+
+    # course version: run with its own package from the tag, against its own exact direct sum
+    snippet = (
+        "import time, numpy as np\n"
+        "from nbody_sim.integrators.force_calculators import p3m, vectorized\n"
+        "rng = np.random.default_rng(0)\n"
+        "pos = rng.standard_normal((1000, 3)); m = rng.uniform(0.5, 2.0, 1000)\n"
+        "ref = vectorized.calculate_forces(pos, m, 1.0, 1e-12)\n"
+        "t0 = time.perf_counter(); a = p3m.calculate_forces(pos, m, 1.0, 1e-12); t = time.perf_counter() - t0\n"
+        "e = np.linalg.norm(a - ref, axis=1) / np.linalg.norm(ref, axis=1)\n"
+        "print(np.median(e), np.percentile(e, 99), t)\n"
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = subprocess.run(["git", "archive", OLD], capture_output=True, check=True).stdout
+        subprocess.run(["tar", "-x", "-C", tmp], input=archive, check=True)
+        r = subprocess.run([str(Path(".venv/bin/python").absolute()), "-c", snippet], cwd=tmp,
+                           env={"PYTHONPATH": str(Path(tmp) / "src"), "PATH": "", "MPLBACKEND": "Agg"},
+                           capture_output=True, text=True, check=True)
+    old_med, old_p99, old_t = (float(x) for x in r.stdout.split()[-3:])
+
+    rng = np.random.default_rng(0)
+    pos, m = rng.standard_normal((1000, 3)), rng.uniform(0.5, 2.0, 1000)
+    ref = numba_jit.calculate_forces(pos, m, 1.0, 1e-12)
+    p3m.calculate_forces(pos, m, 1.0, 1e-12)
+    t0 = time.perf_counter()
+    a = p3m.calculate_forces(pos, m, 1.0, 1e-12)
+    new_t = time.perf_counter() - t0
+    e = np.linalg.norm(a - ref, axis=1) / np.linalg.norm(ref, axis=1)
+    num("pmOldMed", old_med, ".1e")
+    num("pmOldMax", old_p99, ".1e")
+    num("pmOldTime", old_t * 1e3, ".0f")
+    num("pmNewMed", np.median(e), ".1e")
+    num("pmNewMax", np.percentile(e, 99), ".1e")
+    num("pmNewTime", new_t * 1e3, ".0f")
+
+    # fixed 32^3 grid against the automatic grid, normal cloud, N = 10^5
+    pos = np.random.default_rng(0).standard_normal((100000, 3))
+    m = np.full(100000, 1e-5)
+    for label, ng in [("Fixed", 32), ("Auto", None)]:
+        p3m.calculate_forces(pos[:100], m[:100], 1.0, 1e-12, grid_size=ng)
+        t0 = time.perf_counter()
+        p3m.calculate_forces(pos, m, 1.0, 1e-12, grid_size=ng)
+        num(f"grid{label}Time", time.perf_counter() - t0, ".1f")
+    num("gridAutoSize", str(p3m.auto_grid_size(100000)), "")
+
+    # uniform against concentrated bodies, N = 10^4
+    from nbody_sim.integrators.force_calculators import barnes_hut
+    for label, make in [("Uniform", lambda r: r.uniform(-1, 1, (10000, 3))), ("Normal", lambda r: r.standard_normal((10000, 3)))]:
+        pos = make(np.random.default_rng(0))
+        m = np.full(10000, 1e-4)
+        ref = numba_jit.calculate_forces(pos, m, 1.0, 1e-12)
+        for name, f in [("Pm", p3m.calculate_forces), ("Bh", barnes_hut.calculate_forces)]:
+            f(pos, m, 1.0, 1e-12)
+            t0 = time.perf_counter()
+            a = f(pos, m, 1.0, 1e-12)
+            num(f"dist{label}{name}Time", (time.perf_counter() - t0) * 1e3, ".0f")
+            num(f"dist{label}{name}Err", np.median(np.linalg.norm(a - ref, axis=1) / np.linalg.norm(ref, axis=1)), ".1e")
+
+
+def bh_momentum():
+    print("barnes-hut momentum")
+    from nbody_sim.galaxy import generate_galaxy_disk_scenario
+    from nbody_sim.integrators.force_calculators import barnes_hut, numba_jit
+
+    s = generate_galaxy_disk_scenario(n_stars=2000)
+    a = s["integrator_args"]
+    m = np.array(s["masses"])
+    out = {}
+    for name, f in [("Exact", numba_jit.calculate_forces),
+                    ("Raw", lambda p, mm, **kw: barnes_hut.calculate_forces(p, mm, remove_net_force=False, **kw)),
+                    ("Fix", lambda p, mm, **kw: barnes_hut.calculate_forces(p, mm, remove_net_force=True, **kw))]:
+        nv = np.zeros((len(m), 2, 3, 1001))
+        nv[:, 0, :, 0] = s["initial_positions"]
+        nv[:, 1, :, 0] = s["initial_momenta"]
+        out[name] = VelocityVerlet().set_force_calculator(f).run(
+            nv, m, 1001, a["dt"], show_progress=False, save_every=2, G=1.0, tolerance=1e-12, softening=a["softening"])
+        num(f"mom{name}P", np.linalg.norm(out[name][:, 1].sum(0), axis=0).max(), ".0e" if name != "Raw" else ".2f")
+        num(f"mom{name}E", rel_energy_error(out[name], m, a["softening"]).max(), ".1e")
+    for name in ["Raw", "Fix"]:
+        d = np.linalg.norm(out[name][:, 0, :, -1] - out["Exact"][:, 0, :, -1], axis=1)
+        num(f"mom{name}Centre", d[0], ".1e")
+        num(f"mom{name}Star", np.median(d), ".2f")
+
+# ---------------------------------------------------------------- phase 2: where the time goes
+def profile():
+    print("profile")
+    import math
+
+    import numba
+    from numba import njit, prange
+
+    from nbody_sim import graphing
+    from nbody_sim.integrators.compiled import verlet_direct
+    from nbody_sim.integrators.force_calculators import numba_jit
+    from nbody_sim.integrators.registry import get_force_calculator
+    from nbody_sim.simulation import calculate_jacobian_determinant_in_time
+
+    # 1) share of the force in one integrator step (Python loop)
+    rows = []
+    for name, force, steps in [("dragonfly", "vectorized", 20000), ("dragonfly", "numba", 20000),
+                               ("disk-galaxy-sparse", "numba", 500), ("disk-galaxy", "barnes-hut", 40)]:
+        nv, m, a = scenarios.consult_scenario(name)
+        kernel = get_force_calculator(force)
+        spent = [0.0]
+
+        def timed(pos, masses, kernel=kernel, spent=spent, **kw):
+            t0 = time.perf_counter()
+            r = kernel(pos, masses, **kw)
+            spent[0] += time.perf_counter() - t0
+            return r
+
+        x = np.zeros(nv.shape[:3] + (steps,))
+        x[..., 0] = nv[..., 0]
+        kw = {k: v for k, v in a.items() if k in ("tolerance", "softening")}
+        kernel(nv[:, 0, :, 0], m.reshape(-1, 1), G=1.0, **kw)
+        t0 = time.perf_counter()
+        VelocityVerlet().set_force_calculator(timed).run(x, m, steps, a["dt"], show_progress=False, G=1.0, **kw)
+        total = time.perf_counter() - t0
+        per_step = total / (steps - 1) * 1e6
+        rows.append(f"{name} & {len(m)} & {force} & {per_step:.1f} & {spent[0] / total * 100:.0f}\\,\\% \\\\")
+    NUMBERS["stepTable"] = "\n".join(rows)
+
+    # 2) compiled time loop against the Python loop, 3 bodies (dragonfly)
+    nv, m, a = scenarios.consult_scenario("dragonfly")
+    x = np.zeros(nv.shape[:3] + (20001,))
+    x[..., 0] = nv[..., 0]
+    y = x.copy()
+    t0 = time.perf_counter()
+    VelocityVerlet().set_force_calculator(numba_jit.calculate_forces).run(x, m, 20001, a["dt"], show_progress=False,
+                                                                         G=1.0, tolerance=a["tolerance"])
+    t_py = (time.perf_counter() - t0) / 20000
+    verlet_direct(y[..., :3].copy(), m, 3, a["dt"], 1.0, a["tolerance"])
+    t0 = time.perf_counter()
+    verlet_direct(y, m, 20001, a["dt"], 1.0, a["tolerance"])
+    t_c = (time.perf_counter() - t0) / 20000
+    num("loopPy", t_py * 1e6, ".1f")
+    num("loopC", t_c * 1e6, ".2f")
+    num("loopGain", t_py / t_c, ".0f")
+    num("loopSame", "yes" if np.array_equal(x, y) else "no", "")
+    nv, m, a = scenarios.consult_scenario("dragonfly")
+    t0 = time.perf_counter()
+    velocity_verlet_integrator(nv.copy(), m, nv.shape[-1], G=1.0, show_progress=False, force_calculator="numba", **a)
+    num("dragonflyNow", time.perf_counter() - t0, ".1f")
+    num("dragonflySteps", (nv.shape[-1] - 1) * a["save_every"] / 1e6, ".1f")
+
+    # 3) SIMD through fastmath, direct sum N = 10^4
+    def make(fast):
+        @njit(parallel=True, fastmath=fast)
+        def k(pos, m, G, tol, eps2):
+            n = pos.shape[0]
+            acc = np.zeros_like(pos)
+            for i in prange(n):
+                ax = 0.0
+                ay = 0.0
+                az = 0.0
+                for j in range(n):
+                    if i != j:
+                        dx = pos[j, 0] - pos[i, 0]
+                        dy = pos[j, 1] - pos[i, 1]
+                        dz = pos[j, 2] - pos[i, 2]
+                        d = max(math.sqrt(dx * dx + dy * dy + dz * dz + eps2), tol)
+                        f = G * m[j] / (d * d * d)
+                        ax += f * dx
+                        ay += f * dy
+                        az += f * dz
+                acc[i, 0] = ax
+                acc[i, 1] = ay
+                acc[i, 2] = az
+            return acc
+        return k
+
+    pos = np.random.default_rng(0).standard_normal((10000, 3))
+    m = np.full(10000, 1e-4)
+    res = {}
+    for label, k in [("Plain", make(False)), ("Fast", make(True))]:
+        k(pos, m, 1.0, 1e-12, 0.0025)
+        ts = []
+        for _ in range(3):
+            t0 = time.perf_counter()
+            acc = k(pos, m, 1.0, 1e-12, 0.0025)
+            ts.append(time.perf_counter() - t0)
+        res[label] = (min(ts), acc)
+    num("simdGain", res["Plain"][0] / res["Fast"][0], ".1f")
+    num("simdDiff", np.abs(res["Fast"][1] - res["Plain"][1]).max() / np.abs(res["Plain"][1]).max(), ".0e")
+    num("threads", str(numba.config.NUMBA_NUM_THREADS), "")
+
+    # 4) whole runs: where the time goes
+    rows = []
+    for name in ["figure-8", "disk-galaxy-sparse"]:
+        nv, m, a = scenarios.consult_scenario(name)
+        steps = nv.shape[-1]
+        dtf = a["dt"] * a.get("save_every", 1)
+        part_t = {}
+        t0 = time.perf_counter()
+        out = velocity_verlet_integrator(nv.copy(), m, steps, G=1.0, show_progress=False, force_calculator="numba", **a)
+        part_t["integration"] = time.perf_counter() - t0
+        t0 = time.perf_counter()
+        h, k, u = total_energy(out, m, steps, 1.0, a.get("softening", 0.0))
+        part_t["energy"] = time.perf_counter() - t0
+        if len(m) <= 10:
+            t0 = time.perf_counter()
+            calculate_jacobian_determinant_in_time(velocity_verlet_integrator, len(m), steps, a["dt"],
+                                                   initial_state=nv[..., 0], masses=m, force_calculator="numba",
+                                                   save_every=a.get("save_every", 1))
+            part_t["Jacobian"] = time.perf_counter() - t0
+        with tempfile.TemporaryDirectory() as tmp:
+            old_plot, old_anim = graphing.PLOT_DIR, graphing.ANIMATION_DIR
+            graphing.PLOT_DIR, graphing.ANIMATION_DIR = Path(tmp) / "p", Path(tmp) / "a"
+            try:
+                t0 = time.perf_counter()
+                graphing.create_visualizations(n_vars=out, n_mass=m, hamiltonian=h, kinetic_energy=k,
+                                               potential_energy=u, jacobian_determinants=None, dt=dtf,
+                                               time_steps=steps, run_name="p", show_plots=False, animate=False)
+                part_t["plots"] = time.perf_counter() - t0
+                t0 = time.perf_counter()
+                stride = max(1, round(steps / 400))
+                fn = animation.animate_many_bodies if len(m) > 50 else animation.animate_few_bodies
+                fn(out[..., ::stride], m, dtf * stride, Path(tmp) / "a.mp4", hamiltonian=h[::stride])
+                part_t["animation"] = time.perf_counter() - t0
+            finally:
+                graphing.PLOT_DIR, graphing.ANIMATION_DIR = old_plot, old_anim
+        total = sum(part_t.values())
+        cells = " & ".join(f"{part_t[p]:.1f} ({part_t[p] / total * 100:.0f}\\,\\%)" if p in part_t else "--"
+                           for p in ["integration", "energy", "Jacobian", "plots", "animation"])
+        rows.append(f"{name} ({len(m)} bodies) & {cells} \\\\")
+    NUMBERS["profileTable"] = "\n".join(rows)
+
 # ---------------------------------------------------------------- verlet speed
 def verlet_speed():
     print("verlet speed")
@@ -695,7 +1033,7 @@ def verlet_speed():
 
 
 PARTS = [galaxy, animations, softening, jacobian, kepler, convergence, fixed_centres, jpl, periodic, verlet_speed,
-         barnes_hut, big_galaxy, validation]
+         barnes_hut, big_galaxy, validation, parallel, p3m_fix, bh_momentum, profile]
 
 if __name__ == "__main__":
     import sys
@@ -708,7 +1046,7 @@ if __name__ == "__main__":
             part()
     cache.parent.mkdir(exist_ok=True)
     cache.write_text(json.dumps(NUMBERS))
-    tables = ["fcOldTable", "periodicTable", "validationTable"]
+    tables = ["fcOldTable", "periodicTable", "validationTable", "speedTable", "stepTable", "profileTable"]
     if any(k not in NUMBERS for k in tables + ["speedSame"]):
         sys.exit("numbers.tex not written: some parts have never run, run the script without arguments once")
     lines = [f"\\newcommand{{\\{k}}}{{{v}}}" for k, v in NUMBERS.items() if k not in tables]

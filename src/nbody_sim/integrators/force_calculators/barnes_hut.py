@@ -12,7 +12,7 @@ which avoids a self-force for large theta.
 import numpy as np
 from numba import njit, prange
 
-from nbody_sim.config import BH_LEAF_SIZE, BH_MAX_DEPTH, BH_THETA
+from nbody_sim.config import BH_LEAF_SIZE, BH_MAX_DEPTH, BH_REMOVE_NET_FORCE, BH_THETA
 
 
 @njit(cache=True)
@@ -248,10 +248,16 @@ def _accelerations_parallel(pos, masses, G, tolerance, softening, theta, geom, c
 
 
 def calculate_forces(positions, masses, G=1.0, tolerance=1e-10, softening=0.0,
-                     theta=None, leaf_size=None, max_depth=None):
+                     theta=None, leaf_size=None, max_depth=None, remove_net_force=None):
     """
     Accelerations with the Barnes-Hut approximation; theta, leaf_size and max_depth default to config.
+
+    A body feels a distant cell as one point mass, but the cell's bodies feel it individually, so the
+    forces do not cancel in pairs and the total momentum drifts. With remove_net_force the mass-weighted
+    mean acceleration is subtracted, which restores momentum conservation; it does not change the
+    relative motion and does not make single forces more accurate.
     """
+    remove_net_force = BH_REMOVE_NET_FORCE if remove_net_force is None else remove_net_force
     theta = BH_THETA if theta is None else theta
     leaf_size = BH_LEAF_SIZE if leaf_size is None else leaf_size
     max_depth = BH_MAX_DEPTH if max_depth is None else max_depth
@@ -264,4 +270,6 @@ def calculate_forces(positions, masses, G=1.0, tolerance=1e-10, softening=0.0,
                       float(softening), float(theta), geom, child, start, count, leaf, moments, max_depth)
     acc = np.empty_like(acc_sorted)
     acc[order] = acc_sorted
+    if remove_net_force:
+        acc -= (m @ acc) / m.sum()
     return acc

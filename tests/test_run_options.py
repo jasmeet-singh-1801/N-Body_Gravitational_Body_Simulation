@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from nbody_sim import scenarios, simulation
+from nbody_sim.integrators import legacy
 from nbody_sim.integrators.registry import ForceCalculatorRegistry
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +54,14 @@ def test_propagate_state_uses_chosen_integrator_and_force(integrator, force, mon
         return real(*a, **k)
 
     monkeypatch.setitem(ForceCalculatorRegistry._force_calculators, force, spy)
+    # verlet with the numba direct sum and few bodies runs the compiled loop instead
+    real_compiled = legacy.verlet_direct
+
+    def compiled_spy(*a, **k):
+        calls.append("compiled")
+        return real_compiled(*a, **k)
+
+    monkeypatch.setattr(legacy, "verlet_direct", compiled_spy)
     n_vars, m, args = scenarios.consult_scenario("figure-8")
     n_vars = n_vars[..., :50].copy()
     kw = {"dt": args["dt"], "G": 1.0, "tolerance": args["tolerance"], "save_results": False, "skip_jacobian": True}
@@ -60,7 +69,8 @@ def test_propagate_state_uses_chosen_integrator_and_force(integrator, force, mon
     ref = simulation.INTEGRATORS[integrator]["func"](
         n_vars.copy(), m, 50, dt=args["dt"], G=1.0, tolerance=args["tolerance"],
         show_progress=False, force_calculator="vectorized")
-    assert calls  # chosen calculator was really used
+    expected = "compiled" if (force, integrator) == ("numba", "velocity-verlet") else force
+    assert calls and set(calls) == {expected}  # the chosen calculator was really used
     assert np.allclose(res["n_vars"], ref, rtol=1e-10, atol=1e-12)
 
 

@@ -68,3 +68,20 @@ def test_saved_dt_is_time_between_stored_states(tmp_path, monkeypatch):
     assert float(data["dt"]) == pytest.approx(0.004)
     assert int(data["save_every"]) == 4
     assert data["t"][-1] == pytest.approx(0.04)
+
+
+def _all_scenarios():
+    out = {}
+    for path in sorted(config.ASSETS_DIR.glob("*.json")):
+        for name, sc in json.loads(path.read_text())["scenarios"].items():
+            if "initial_momenta" in sc and "frozen_bodies" not in sc:
+                out[name] = sc
+    return out
+
+
+@pytest.mark.parametrize("name", sorted(_all_scenarios()))
+def test_every_scenario_has_zero_total_momentum(name):
+    # otherwise the whole system drifts (sun-4planet-1moon2 moved 0.09 per run before the fix)
+    sc = _all_scenarios()[name]
+    p = np.array(sc["initial_momenta"], float)
+    assert np.linalg.norm(p.sum(axis=0)) < 1e-9 * np.abs(p).sum()

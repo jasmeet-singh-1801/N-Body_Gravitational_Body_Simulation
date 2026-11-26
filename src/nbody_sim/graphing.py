@@ -1,13 +1,9 @@
-# src/nbody_sim/graphing.py
-"""
-General-purpose graphing function for N-body simulation results.
-"""
 """
 N-body simulation visualization module for demo and analysis.
 Implements the team's agreed-upon plot ordering:
 
 1. Initial System Configuration - 3D positions + velocity vectors + mass distribution + parameters
-2. Animation - 3D orbital animation with trails
+2. Animation - orbits with fading trails (flat view for planar motion), disk views for many bodies
 3. Trajectory + Position Analysis - Orbit trajectories + average position over time
 4. Phase Space - Position vs velocity for each body
 5. Conservation Laws - Energy + Jacobian determinant (Liouville's theorem)
@@ -317,6 +313,22 @@ def plot_initial_configuration(
 # 3. TRAJECTORY + AVERAGE POSITION ANALYSIS
 # ============================================================================
 
+def viewing_plane(n_vars):
+    """
+    Coordinate plane to draw the orbits in, and a label. Uses the principal axes of the motion
+    (as the animation does), so planar motion is found in any orientation.
+    """
+    basis, labels, planar = animation.plane_of_motion(n_vars[:, 0])
+    if planar and labels[0] in "xyz":
+        plane = labels[0] + labels[1]
+        return plane, f"2D motion ({plane[0]}-{plane[1]} plane)"
+    # tilted plane or 3D: the two coordinates with the largest spread
+    spread = np.ptp(n_vars[:, 0], axis=(0, 2))
+    keep = sorted(np.argsort(spread)[-2:])
+    plane = "xyz"[keep[0]] + "xyz"[keep[1]]
+    return plane, "2D motion (tilted plane)" if planar else "3D motion"
+
+
 def plot_trajectory_and_averages(
     n_vars: np.ndarray,
     n_mass: np.ndarray,
@@ -462,8 +474,7 @@ def plot_trajectory_and_averages(
         ax_avg_yz.axvspan(0, period_estimate, alpha=0.2, color='green')
     
     # Add info box about motion
-    y_variation = np.max(positions[:, 1, :]) - np.min(positions[:, 1, :])
-    motion_text = "2D Motion (X-Z)" if y_variation < 1e-10 else "3D Motion"
+    motion_text = viewing_plane(n_vars)[1]
     ax_traj.text(0.02, 0.98, motion_text, transform=ax_traj.transAxes,
                 fontsize=10, verticalalignment='top',
                 bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
@@ -869,8 +880,7 @@ def create_visualizations(
                             show=show_plots)
     else:
         print("\n[3/5] Trajectories and positions")
-        y_variation = np.ptp(n_vars[:, 0, 1, :])
-        plot_plane = 'xz' if y_variation < 1e-10 else 'xy'
+        plot_plane = viewing_plane(n_vars)[0]
         plot_trajectory_and_averages(
             n_vars=n_vars,
             n_mass=n_mass,

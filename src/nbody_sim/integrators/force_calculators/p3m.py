@@ -1,338 +1,236 @@
-import numpy as np
-try:
-    from scipy.special import erf, erfc  # fastest if scipy exists
-except Exception:
-    from math import erf, erfc
-    erf = np.vectorize(erf)
-    erfc = np.vectorize(erfc)
-import matplotlib.pyplot as plt
+"""
+P3M (particle-particle particle-mesh) without periodic boundaries.
+
+The Newtonian potential -G m / r is split with the error function:
+    long range   -G m erf(alpha r) / r    smooth, computed on a grid with FFTs
+    short range  -G m erfc(alpha r) / r   decays fast, summed directly over pairs with r < r_cut
+Long range: masses are assigned to the grid (cloud in cell), convolved with the long-range Green's
+function on a grid of twice the size (zero padding gives open boundaries, the cloud-in-cell smoothing
+is divided out), differentiated with central differences and interpolated back to the bodies. Short range: cell lists with cells of side r_cut.
+r_cut is a few grid cells and alpha r_cut is chosen so that erfc(alpha r_cut) is negligible.
+"""
+import math
 from itertools import product
-from nbody_sim.config import SHOW_P3M_3D_GRID, ALPHA, CUTOFF, GRID_SIZE, DEFAULT_INTEGRATOR_ARGS, G
+
+import matplotlib.pyplot as plt
+import numpy as np
+from numba import njit, prange
+from scipy.special import erf
+
+from nbody_sim.config import (
+    DEFAULT_INTEGRATOR_ARGS,
+    GRID_SIZE,
+    P3M_ALPHA_RCUT,
+    P3M_CUTOFF_CELLS,
+    P3M_GRID_SIZES,
+    SHOW_P3M_3D_GRID,
+    G,
+)
+
+
+def auto_grid_size(n):
+    """
+    Grid that grows with N. A sphere of P3M_CUTOFF_CELLS cells holds about 905 N / ng^3 bodies
+    (uniform case), so ng = 1.65 N^(1/3) keeps it near 200 and the pair part near O(N).
+    """
+    target = 1.65 * n ** (1 / 3)
+    return next((s for s in P3M_GRID_SIZES if s >= target), P3M_GRID_SIZES[-1])
+
 
 def compute_accelerations_p3m(
     positions: np.ndarray,
     masses: np.ndarray,
-    G:float=G,
-    grid_size:int=GRID_SIZE, # accuracy increases with grid_size
-    tolerance:float=DEFAULT_INTEGRATOR_ARGS['tolerance'],
-    domain_padding:float=0.1,
-    r_cut:float=CUTOFF, 
-    alpha:float=ALPHA,        
+    G: float = G,
+    grid_size: int | None = GRID_SIZE,  # accuracy increases with grid_size; None: auto_grid_size(N)
+    tolerance: float = DEFAULT_INTEGRATOR_ARGS['tolerance'],
+    domain_padding: float = 0.1,
+    r_cut: float | None = None,
+    alpha: float | None = None,
 ):
     """
-    PM-only (mesh) acceleration using open-boundary convolution via zero-padding.
-
-    positions: (N,3)
-    masses: (N,)
+    positions: (N, 3), masses: (N,). r_cut and alpha default to P3M_CUTOFF_CELLS grid cells
+    and alpha = P3M_ALPHA_RCUT / r_cut.
     """
     pos = np.asarray(positions, dtype=float)
     m = np.asarray(masses, dtype=float)
-    N = pos.shape[0]
-    if N == 0:
+    if pos.shape[0] == 0:
         return np.zeros((0, 3), dtype=float)
-    
-    # --- 1) Build domain ---
-    h = np.array(([0.0,0.0,0.0]))
-    pos0 = np.zeros_like(pos)
-    for idx in range(3):
-        pmin = np.min(pos[:, idx])
-        pmax = np.max(pos[:, idx])
-        extent = pmax - pmin
-        pad = domain_padding * (extent + 1e-12)
-        pmin = pmin - pad
-        pmax = pmax + pad
-        extent = pmax - pmin
+    if grid_size is None:
+        grid_size = auto_grid_size(pos.shape[0])
 
-        # Grid spacing (use cubic cells based on max extent)
-        L = float(np.max(extent))
-        h[idx] = L / grid_size
-
-        # Shift positions into [0, L] domain
-        pos0[:, idx] = pos[:, idx] - pmin  # (N,3)
+    # --- 1) cubic domain around all bodies, with padding ---
+    lo, hi = pos.min(axis=0), pos.max(axis=0)
+    size = (hi - lo).max() * (1 + 2 * domain_padding) + 1e-12
+    h = size / grid_size
+    pos0 = np.ascontiguousarray(pos - (0.5 * (lo + hi) - 0.5 * size))  # in [0, size]
 
     if r_cut is None:
-     r_cut = 3.0 * np.max(h)
-
+        r_cut = P3M_CUTOFF_CELLS * h
     if alpha is None:
-        alpha = 1.0 / (1000.0 * np.max(h))
- 
+        alpha = P3M_ALPHA_RCUT / r_cut
 
-    # --- 2) CIC mass assignment ---
-    rho = cic_deposit(pos0, m, grid_size, h)  # (Ng,Ng,Ng)
+    # --- 2) cloud-in-cell mass assignment ---
+    rho = cic_deposit(pos0, m, grid_size, h)
+    if SHOW_P3M_3D_GRID:
+        plot_volume(rho, 'rho')
 
-    if SHOW_P3M_3D_GRID: plot_volume(rho, 'rho')
+    # --- 3) long-range potential, open boundaries by zero padding ---
+    phi = poisson_open_boundary_fft(rho, G=G, h=h, alpha=alpha)
+    if SHOW_P3M_3D_GRID:
+        plot_volume(phi, 'phi')
 
-    # --- 3) Open-boundary potential via FFT convolution (zero padding) ---
-    phi = poisson_open_boundary_fft(rho, G=G, h=h, tolerance=tolerance, alpha=alpha)  # (Ng,Ng,Ng)
+    # --- 4) acceleration on the grid, 5) interpolated back to the bodies ---
+    a_grid = np.ascontiguousarray(np.stack(gradient_central(phi, h=h), axis=-1))
+    acc = cic_interpolate(a_grid, pos0, grid_size, h)
 
-    if SHOW_P3M_3D_GRID: plot_volume(phi, 'phi')
-
-    # --- 4) Acceleration on grid (central differences) ---
-    ax, ay, az = gradient_central(phi, h=h)
-    if SHOW_P3M_3D_GRID: plot_volume(ax, 'ax')
-    if SHOW_P3M_3D_GRID: plot_volume(ay, 'ay')
-    if SHOW_P3M_3D_GRID: plot_volume(az, 'az')
-    a_grid = np.stack([ax, ay, az], axis=-1)  # (Ng,Ng,Ng,3)
-
-    # --- 5) Interpolate acceleration back to particles ---
-    acc = cic_interpolate(a_grid, pos0, grid_size, h)  # (N,3)
-    a_pp_near = short_range_pp_acceleration(pos0,m,G=G,tolerance=tolerance,r_cut=r_cut,alpha=alpha)
-    
-    acc = acc + a_pp_near
-    return acc
+    # --- 6) short-range pairs ---
+    return acc + short_range_pp_acceleration(pos0, m, G, tolerance, r_cut, alpha)
 
 
-def cic_deposit(pos0, masses, Ng, h):
-    """Cloud-in-Cell deposit masses to a Ng^3 grid. pos0 in [0, L] coordinates."""
-    rho = np.zeros((Ng, Ng, Ng), dtype=float)
+@njit(cache=True)
+def _cic_cell(x, h, ng):
+    g = x / h
+    i = min(max(math.floor(g), 0), ng - 2)  # i + 1 must exist
+    return i, g - i
 
-    # fractional index in grid units
-    gx = pos0[:, 0] / h[0]
-    gy = pos0[:, 1] / h[1]
-    gz = pos0[:, 2] / h[2]
 
-    i0 = np.floor(gx).astype(int)
-    j0 = np.floor(gy).astype(int)
-    k0 = np.floor(gz).astype(int)
-
-    # Clamp to valid range [0, Ng-2] so i0+1 exists
-    i0 = np.clip(i0, 0, Ng - 2)
-    j0 = np.clip(j0, 0, Ng - 2)
-    k0 = np.clip(k0, 0, Ng - 2)
-
-    tx = gx - i0
-    ty = gy - j0
-    tz = gz - k0
-
-    # Weights for the 8 corners
-    w000 = (1 - tx) * (1 - ty) * (1 - tz)
-    w100 = tx * (1 - ty) * (1 - tz)
-    w010 = (1 - tx) * ty * (1 - tz)
-    w001 = (1 - tx) * (1 - ty) * tz
-    w110 = tx * ty * (1 - tz)
-    w101 = tx * (1 - ty) * tz
-    w011 = (1 - tx) * ty * tz
-    w111 = tx * ty * tz
-
-    for idx in range(pos0.shape[0]):
-        i, j, k = i0[idx], j0[idx], k0[idx]
-        mm = masses[idx]
-        rho[i,   j,   k  ] += mm * w000[idx]
-        rho[i+1, j,   k  ] += mm * w100[idx]
-        rho[i,   j+1, k  ] += mm * w010[idx]
-        rho[i,   j,   k+1] += mm * w001[idx]
-        rho[i+1, j+1, k  ] += mm * w110[idx]
-        rho[i+1, j,   k+1] += mm * w101[idx]
-        rho[i,   j+1, k+1] += mm * w011[idx]
-        rho[i+1, j+1, k+1] += mm * w111[idx]
-
+@njit(cache=True)
+def cic_deposit(pos0, masses, ng, h):
+    """Cloud-in-cell: each mass is shared between the 8 grid points around it."""
+    rho = np.zeros((ng, ng, ng))
+    for p in range(pos0.shape[0]):
+        i, tx = _cic_cell(pos0[p, 0], h, ng)
+        j, ty = _cic_cell(pos0[p, 1], h, ng)
+        k, tz = _cic_cell(pos0[p, 2], h, ng)
+        for di, wx in ((0, 1 - tx), (1, tx)):
+            for dj, wy in ((0, 1 - ty), (1, ty)):
+                for dk, wz in ((0, 1 - tz), (1, tz)):
+                    rho[i + di, j + dj, k + dk] += masses[p] * wx * wy * wz
     return rho
 
 
-def poisson_open_boundary_fft(rho, G, h, tolerance, alpha):
+@njit(cache=True)
+def cic_interpolate(a_grid, pos0, ng, h):
+    """Grid acceleration (ng, ng, ng, 3) at the bodies, with the same weights as the deposit."""
+    acc = np.zeros((pos0.shape[0], 3))
+    for p in range(pos0.shape[0]):
+        i, tx = _cic_cell(pos0[p, 0], h, ng)
+        j, ty = _cic_cell(pos0[p, 1], h, ng)
+        k, tz = _cic_cell(pos0[p, 2], h, ng)
+        for di, wx in ((0, 1 - tx), (1, tx)):
+            for dj, wy in ((0, 1 - ty), (1, ty)):
+                for dk, wz in ((0, 1 - tz), (1, tz)):
+                    w = wx * wy * wz
+                    for c in range(3):
+                        acc[p, c] += a_grid[i + di, j + dj, k + dk, c] * w
+    return acc
+
+
+def poisson_open_boundary_fft(rho, G, h, alpha):
     """
-    Open-boundary potential by convolution with softened Green's function using zero-padding (doubling).
+    Long-range potential phi = sum_j m_j K(r_ij) with K(r) = -G erf(alpha r) / r, by FFT convolution
+    on a grid of twice the size, so that the periodic images of the FFT do not overlap (open boundary).
     """
-    Ng = rho.shape[0]
-    Ng2 = 2 * Ng
+    ng = rho.shape[0]
+    rho_pad = np.zeros((2 * ng,) * 3)
+    rho_pad[:ng, :ng, :ng] = rho
 
-    # pad rho to 2N
-    rho_pad = np.zeros((Ng2, Ng2, Ng2), dtype=float)
-    rho_pad[:Ng, :Ng, :Ng] = rho
+    d = np.arange(2 * ng)
+    d = np.where(d <= ng, d, d - 2 * ng) * h  # distance to the origin, wrapped
+    r = np.sqrt(d[:, None, None] ** 2 + d[None, :, None] ** 2 + d[None, None, :] ** 2)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        K = -G * erf(alpha * r) / r
+    K[0, 0, 0] = -G * 2 * alpha / np.sqrt(np.pi)  # limit of erf(alpha r) / r for r -> 0
 
-    # build kernel on 2N grid, centered at (0,0,0) for FFT convolution
-    # distances in physical units with minimum-image NOT used (open boundary handled by padding)
-    x = np.arange(Ng2)
-    y = np.arange(Ng2)
-    z = np.arange(Ng2)
-    X, Y, Z = np.meshgrid(x, y, z, indexing="ij")
+    # cloud in cell smooths twice (deposit and interpolation); dividing by its window W(k)^2 undoes that
+    f = np.fft.fftfreq(2 * ng)
+    f_last = np.fft.rfftfreq(2 * ng)
+    W = (np.sinc(f)[:, None, None] * np.sinc(f)[None, :, None] * np.sinc(f_last)[None, None, :]) ** 2
 
-    # shift coordinates so that [0] is zero-distance and increasing is positive distance;
-    # for convolution via FFT, we want kernel with origin at (0,0,0)
-    dx = np.where(X <= Ng, X, X - Ng2) * h[0]
-    dy = np.where(Y <= Ng, Y, Y - Ng2) * h[1]
-    dz = np.where(Z <= Ng, Z, Z - Ng2) * h[2]
-    r2 = dx*dx + dy*dy + dz*dz 
-
-    r2[r2 < tolerance] = tolerance
-
-    if SHOW_P3M_3D_GRID: plot_volume(r2, 'r2')
-
-    r = np.sqrt(r2)
-    K = -G * erf(alpha * r) / r
-    K[0, 0, 0] = 0.0
-
-    if SHOW_P3M_3D_GRID: plot_volume(K, 'K')
-
-    rho_k = np.fft.fftn(rho_pad)
-    K_k = np.fft.fftn(K)
-    phi_pad = np.fft.ifftn(rho_k * K_k).real
-
-    # extract physical domain
-    phi = phi_pad[:Ng, :Ng, :Ng]
-    return phi
+    axes = (0, 1, 2)
+    phi_pad = np.fft.irfftn(np.fft.rfftn(rho_pad, axes=axes) * np.fft.rfftn(K, axes=axes) / W**2,
+                            s=rho_pad.shape, axes=axes)
+    return phi_pad[:ng, :ng, :ng]
 
 
-def plot_volume(volume, title:str = ''):
+def gradient_central(phi, h):
+    """-grad phi with central differences, one-sided at the boundaries."""
+    return tuple(-np.gradient(phi, h, axis=k) for k in range(3))
 
+
+@njit(parallel=True, cache=True)
+def _short_range(pos0, masses, G, tolerance, r_cut, alpha, order, cell_start, cell_count, nc):
+    """Short-range acceleration -grad(-G m erfc(alpha r) / r) from the 27 neighbouring cells."""
+    n = pos0.shape[0]
+    acc = np.zeros((n, 3))
+    two_alpha_sqrt_pi = 2 * alpha / math.sqrt(math.pi)
+    r_cut2 = r_cut * r_cut
+    for i in prange(n):
+        cx = min(int(pos0[i, 0] / r_cut), nc - 1)
+        cy = min(int(pos0[i, 1] / r_cut), nc - 1)
+        cz = min(int(pos0[i, 2] / r_cut), nc - 1)
+        ax = 0.0
+        ay = 0.0
+        az = 0.0
+        for ox in range(max(cx - 1, 0), min(cx + 2, nc)):
+            for oy in range(max(cy - 1, 0), min(cy + 2, nc)):
+                for oz in range(max(cz - 1, 0), min(cz + 2, nc)):
+                    cell = (ox * nc + oy) * nc + oz
+                    for s in range(cell_start[cell], cell_start[cell] + cell_count[cell]):
+                        j = order[s]
+                        if j == i:
+                            continue
+                        dx = pos0[j, 0] - pos0[i, 0]
+                        dy = pos0[j, 1] - pos0[i, 1]
+                        dz = pos0[j, 2] - pos0[i, 2]
+                        r2 = dx * dx + dy * dy + dz * dz
+                        if r2 > r_cut2:
+                            continue
+                        r = max(math.sqrt(r2), tolerance)
+                        # |force| / m_i = G m_j (erfc(a r) / r^2 + 2a / sqrt(pi) exp(-a^2 r^2) / r)
+                        f = G * masses[j] * (math.erfc(alpha * r) / (r * r)
+                                             + two_alpha_sqrt_pi * math.exp(-alpha * alpha * r * r) / r) / r
+                        ax += f * dx
+                        ay += f * dy
+                        az += f * dz
+        acc[i, 0] = ax
+        acc[i, 1] = ay
+        acc[i, 2] = az
+    return acc
+
+
+def short_range_pp_acceleration(pos0, masses, G, tolerance, r_cut, alpha):
+    """Pairs closer than r_cut, found with cell lists of side r_cut (bodies sorted by cell)."""
+    nc = max(1, int(pos0.max() / r_cut) + 1)
+    cell_xyz = np.minimum((pos0 / r_cut).astype(np.int64), nc - 1)
+    cell = (cell_xyz[:, 0] * nc + cell_xyz[:, 1]) * nc + cell_xyz[:, 2]
+    order = np.argsort(cell, kind="stable")
+    cell_count = np.bincount(cell, minlength=nc**3)
+    cell_start = np.concatenate([[0], np.cumsum(cell_count)[:-1]])
+    return _short_range(pos0, masses, float(G), float(tolerance), float(r_cut), float(alpha),
+                        order, cell_start, cell_count, nc)
+
+
+def plot_volume(volume, title: str = ''):
     N = volume.shape[0]
-    volume = np.abs(volume) 
-    min_volume = np.min(volume)
-    max_volume = np.max(volume)
-    volume = (volume - min_volume) / (max_volume - min_volume)
-
-    # norm = colors.Normalize(
-    #         vmin=np.min(volume),
-    #         vmax=np.max(volume),
-    #         clip=False,
-    #     )
-    # color_map = plt.colormaps["plasma"]
-    # n_colors = color_map(norm(volume))
-
-    fig = plt.figure(figsize=(10,10))
+    volume = np.abs(volume)
+    volume = (volume - np.min(volume)) / (np.max(volume) - np.min(volume))
+    fig = plt.figure(figsize=(10, 10))
     ax = fig.add_subplot(projection="3d")
-    space = np.array([*product(range(N), range(N), range(N))]) # all possible triplets of numbers from 0 to N-1
-    scat = ax.scatter(space[:,0], space[:,1], space[:,2], s=volume * 50) # , c=space/N
+    space = np.array([*product(range(N), range(N), range(N))])  # all grid points
+    scat = ax.scatter(space[:, 0], space[:, 1], space[:, 2], s=volume * 50)
     fig.colorbar(scat, ax=ax)
     ax.set_xlabel('X')
     ax.set_ylabel('Y')
     ax.set_zlabel('Z')
     plt.suptitle(f'Grid Density of {title}', fontsize=14, fontweight='bold')
-    
     plt.show()
 
 
-def gradient_central(phi, h):
-    """Central differences, with one-sided at boundaries."""
-    ax = np.zeros_like(phi)
-    ay = np.zeros_like(phi)
-    az = np.zeros_like(phi)
-
-    # x
-    ax[1:-1, :, :] = -(phi[2:, :, :] - phi[:-2, :, :]) / (2 * h[0])
-    ax[0, :, :] = -(phi[1, :, :] - phi[0, :, :]) / h[0]
-    ax[-1, :, :] = -(phi[-1, :, :] - phi[-2, :, :]) / h[0]
-
-    # y
-    ay[:, 1:-1, :] = -(phi[:, 2:, :] - phi[:, :-2, :]) / (2 * h[1])
-    ay[:, 0, :] = -(phi[:, 1, :] - phi[:, 0, :]) / h[1]
-    ay[:, -1, :] = -(phi[:, -1, :] - phi[:, -2, :]) / h[1]
-
-    # z
-    az[:, :, 1:-1] = -(phi[:, :, 2:] - phi[:, :, :-2]) / (2 * h[2])
-    az[:, :, 0] = -(phi[:, :, 1] - phi[:, :, 0]) / h[2]
-    az[:, :, -1] = -(phi[:, :, -1] - phi[:, :, -2]) / h[2]
-
-    return ax, ay, az
-
-
-def cic_interpolate(a_grid, pos0, Ng, h):
-    """CIC interpolate grid acceleration (Ng,Ng,Ng,3) to particles."""
-    acc = np.zeros((pos0.shape[0], 3), dtype=float)
-
-    gx = pos0[:, 0] / h[0]
-    gy = pos0[:, 1] / h[1]
-    gz = pos0[:, 2] / h[2]
-
-    i0 = np.floor(gx).astype(int)
-    j0 = np.floor(gy).astype(int)
-    k0 = np.floor(gz).astype(int)
-
-    i0 = np.clip(i0, 0, Ng - 2)
-    j0 = np.clip(j0, 0, Ng - 2)
-    k0 = np.clip(k0, 0, Ng - 2)
-
-    tx = gx - i0
-    ty = gy - j0
-    tz = gz - k0
-
-
-    w000 = (1 - tx) * (1 - ty) * (1 - tz)
-    w100 = tx * (1 - ty) * (1 - tz)
-    w010 = (1 - tx) * ty * (1 - tz)
-    w001 = (1 - tx) * (1 - ty) * tz
-    w110 = tx * ty * (1 - tz)
-    w101 = tx * (1 - ty) * tz
-    w011 = (1 - tx) * ty * tz
-    w111 = tx * ty * tz
-
-    for idx in range(pos0.shape[0]):
-        i, j, k = i0[idx], j0[idx], k0[idx]
-        acc[idx] = (
-            a_grid[i,   j,   k  ] * w000[idx] +
-            a_grid[i+1, j,   k  ] * w100[idx] +
-            a_grid[i,   j+1, k  ] * w010[idx] +
-            a_grid[i,   j,   k+1] * w001[idx] +
-            a_grid[i+1, j+1, k  ] * w110[idx] +
-            a_grid[i+1, j,   k+1] * w101[idx] +
-            a_grid[i,   j+1, k+1] * w011[idx] +
-            a_grid[i+1, j+1, k+1] * w111[idx]
-        )
-
-    return acc
-
-def build_cell_list(pos0, cell_size):
+def calculate_forces(positions, masses, G=G, tolerance=DEFAULT_INTEGRATOR_ARGS['tolerance'], grid_size=GRID_SIZE,
+                     softening=0.0, **kwargs):
     """
-    Build a linked-cell list for positions in pos0 (N,3).
-    Returns:
-        cell_index: (N,3) integer cell coords
-        cells: dict mapping (cx,cy,cz) -> list of particle indices
-    """
-    c = np.floor(pos0 / cell_size).astype(int)
-    cells = {}
-    for idx in range(pos0.shape[0]):
-        key = (int(c[idx, 0]), int(c[idx, 1]), int(c[idx, 2]))
-        cells.setdefault(key, []).append(idx)
-    return c, cells
-
-def short_range_pp_acceleration(pos0, masses, G, tolerance, r_cut, alpha):
-    """
-    Compute near-field PP acceleration using cell lists (short-range part with erfc splitting).
-    """
-    N = pos0.shape[0]
-    acc = np.zeros((N, 3), dtype=float)
-
-    cell_size = r_cut
-    c_idx, cells = build_cell_list(pos0, cell_size)
-
-    neigh_offsets = [(dx, dy, dz)
-                     for dx in (-1, 0, 1)
-                     for dy in (-1, 0, 1)
-                     for dz in (-1, 0, 1)]
-
-    for i in range(N):
-        cx, cy, cz = c_idx[i]
-        ri = pos0[i]
-
-        for dx, dy, dz in neigh_offsets:
-            key = (cx + dx, cy + dy, cz + dz)
-            js = cells.get(key)
-
-            if not js:
-                continue
-
-            for j in js:
-                if j == i:
-                    continue
-
-                diff = pos0[j] - ri
-                dist = np.linalg.norm(diff)
-                dist = np.where(dist < tolerance, tolerance, dist)
-
-                if dist > r_cut:
-                    continue
-
-                inv_r3 = 1.0 / np.power(dist, 3)
-                w = erfc(alpha * dist)
-
-                acc[i] += G * masses[j] * diff * (inv_r3 * w)
-
-    return acc
-
-
-def calculate_forces(positions, masses, G=G, tolerance=DEFAULT_INTEGRATOR_ARGS['tolerance'], grid_size=GRID_SIZE, softening=0.0, **kwargs):
-    """
-    Calculate gravitational forces using P3M method.
+    Calculate gravitational accelerations with P3M; kwargs: domain_padding, r_cut, alpha.
     """
     if softening:
         raise NotImplementedError("p3m does not support softening yet")

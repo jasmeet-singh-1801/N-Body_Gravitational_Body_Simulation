@@ -220,7 +220,7 @@ def test_propagate_state_uses_softening():
     n_vars = np.zeros((2, 2, 3, 500))
     n_vars[:, 0, 0, 0] = [-0.05, 0.05]
     m = np.ones(2)
-    res = propagate_state(n_vars, m, dt=1e-3, G=1.0, tolerance=1e-12,
+    res = propagate_state(n_vars, m, dt=1e-3, G=1.0, tolerance=1e-12, force_calculator="vectorized",
                           save_results=False, skip_jacobian=True, softening=0.2)
     expected = _run(n_vars.copy(), m, 1e-3, 0.2)
     assert np.array_equal(res["n_vars"], expected)

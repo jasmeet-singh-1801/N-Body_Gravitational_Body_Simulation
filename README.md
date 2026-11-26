@@ -8,7 +8,8 @@ Barnes-Hut tree code and a P3M solver for larger N, and plots and animations of 
 
 This started as a team project for a Computational Sciences course at
 Freie Universität Berlin, which I was part of from the start. The state
-presented in the course is tagged and was written by the
+presented in the course is tagged
+[`course-submission`](../../tree/course-submission) and was written by the
 whole team. Everything after that tag is my own continued work on it.
 
 ## Model
@@ -16,7 +17,7 @@ whole team. Everything after that tag is my own continued work on it.
 Each body has mass $m_i$, position $q_i$ and momentum $p_i$. The Hamiltonian is
 
 $$
-H = \sum_i \frac{\|p_i\|^2}{2 m_i} - G \sum_{i < j} \frac{m_i m_j}{\|q_i - q_j\|}
+H = \sum_i \frac{\lVert p_i \rVert^2}{2 m_i} - G \sum_{i < j} \frac{m_i m_j}{\lVert q_i - q_j \rVert}
 $$
 
 The equations of motion are:
@@ -39,7 +40,8 @@ encounters are not the physics of interest. P3M does not support it yet.
 
 - Integrators: velocity Verlet (2nd order, symplectic), symplectic Euler
   (1st order, symplectic) and explicit Euler (1st order, for comparison)
-- Force calculation: vectorized NumPy, plain loops, Numba, a Barnes-Hut octree
+- Force calculation: Numba direct sum on all cores (default; for few bodies the whole
+  time loop is compiled), vectorized NumPy, plain loops, a Barnes-Hut octree
   (O(N log N), opening angle in `config.py`), and P3M
   (particle-mesh with FFT plus a short-range correction)
 - Scenarios in `assets/`: two-body orbits, figure-8 and other periodic

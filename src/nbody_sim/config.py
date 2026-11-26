@@ -9,7 +9,7 @@ from pathlib import Path
 # =========================
 G = 1.0
 CHOSEN_INTEGRATOR = "velocity-verlet"  # options: "velocity-verlet", "symplectic-euler", "explicit-euler"
-FORCE_CALCULATOR = "vectorized"  # options: "vectorized", "loop-based", "p3m", "numba" (if numba is available)
+FORCE_CALCULATOR = "numba"  # options: "numba" (fastest direct sum), "vectorized", "loop-based", "barnes-hut", "p3m"
 
 DEFAULT_INTEGRATOR_ARGS = {
     "dt": 1e-2,
@@ -21,15 +21,17 @@ JACOBIAN_MAX_BODIES = 10  # jacobian needs 12N+1 runs per step, skipped above th
 JACOBIAN_MAX_WORK = 2_000_000  # skipped if steps * save_every * (12N+1) is larger (about a minute)
 
 # P3M parameters
-GRID_SIZE = 32                    # Grid size
-CUTOFF = 10                       # controls the cutoff radius for p3m
-ALPHA = 1                      # controls the alpha parameter for error functions (smaller values favor PP)
+GRID_SIZE = None                  # grid points per side for P3M's long-range part; None: chosen from N
+P3M_GRID_SIZES = (16, 24, 32, 48, 64, 96, 128)  # sizes the automatic choice picks from (FFT friendly)
+P3M_CUTOFF_CELLS = 6              # short-range cutoff r_cut in grid cells
+P3M_ALPHA_RCUT = 2.5              # alpha * r_cut; erfc(2.5) = 4e-4 of the short-range part is cut off
 SHOW_P3M_3D_GRID = False          # Set to True displays 3D grid
 
 # Barnes-Hut parameters
 BH_THETA = 0.5      # opening angle: a cell of side s at distance r is one point mass if s / r < theta
 BH_LEAF_SIZE = 8    # bodies per leaf before it is split
 BH_MAX_DEPTH = 40   # deepest tree level; coincident bodies share a leaf there
+BH_REMOVE_NET_FORCE = True  # the tree breaks Newton's third law; subtract the spurious net force
 
 
 ADD_PERTURBATION = False  # Whether to add a small random perturbation to initial conditions

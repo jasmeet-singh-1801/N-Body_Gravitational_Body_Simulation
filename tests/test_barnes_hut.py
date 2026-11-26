@@ -64,12 +64,16 @@ def test_all_bodies_at_one_point():
     assert np.array_equal(a, np.zeros((20, 3)))
 
 
-def test_momentum_error_is_small_but_not_zero():
-    # the tree breaks newton's third law, so total force is not exactly zero
+def test_net_force_and_its_removal():
+    # the tree breaks newton's third law: without correction the total force is small but not zero
     pos, m = _cloud(2000, seed=3)
-    f = m[:, None] * bh(pos, m, 1.0, 1e-12, theta=0.5)
-    ratio = np.linalg.norm(f.sum(axis=0)) / np.abs(f).sum()
-    assert 1e-12 < ratio < 1e-3
+    f = m[:, None] * bh(pos, m, 1.0, 1e-12, theta=0.5, remove_net_force=False)
+    assert 1e-12 < np.linalg.norm(f.sum(axis=0)) / np.abs(f).sum() < 1e-3
+    g = m[:, None] * bh(pos, m, 1.0, 1e-12, theta=0.5, remove_net_force=True)
+    assert np.linalg.norm(g.sum(axis=0)) / np.abs(g).sum() < 1e-14
+    # the correction is the same small shift for every body
+    shift = g / m[:, None] - f / m[:, None]
+    assert np.allclose(shift, shift[0], atol=1e-14)
 
 
 def test_listed_as_force_calculator():
