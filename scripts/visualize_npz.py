@@ -1,19 +1,17 @@
 """
-Visualize a saved simulation NPZ file.
+Make the plots and the animation again from a run saved by run_simulation.py, without rerunning it.
 
 Usage:
-    python scripts/visualize_npz.py <path_to_npz_file> [options]
-
-Examples:
-    python scripts/visualize_npz.py outputs/results/sun-4planet-1moon_velocity-verlet.npz
-    python scripts/visualize_npz.py outputs/results/sun-4planet-1moon_velocity-verlet.npz --no-animate
-    python scripts/visualize_npz.py outputs/results/sun-4planet-1moon_velocity-verlet.npz --no-show
+    python scripts/visualize_npz.py outputs/results/star_3planets_moon_velocity_verlet_numba.npz
+    python scripts/visualize_npz.py outputs/results/star_3planets_moon_velocity_verlet_numba.npz --no-animate --no-show
 """
 
 import argparse
+
 import numpy as np
-from nbody_sim.utils import load_results_npz
+
 from nbody_sim import graphing
+from nbody_sim.utils import load_results_npz
 
 
 def parse_args():
@@ -41,16 +39,8 @@ def parse_args():
 def main():
     args = parse_args()
 
-    # ------------------------------------------------------------------
-    # Load NPZ
-    # ------------------------------------------------------------------
     print(f"Loading: {args.npz_file}")
-
-    try:
-        data, file_stem = load_results_npz(args.npz_file)
-    except Exception as e:
-        print(f"Error loading NPZ file: {e}")
-        return
+    data, _ = load_results_npz(args.npz_file)  # FileNotFoundError with the path if it does not exist
 
     n_vars = data["n_vars"]
     n_mass = data["masses"]

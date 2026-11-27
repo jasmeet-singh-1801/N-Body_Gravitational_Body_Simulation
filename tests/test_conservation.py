@@ -1,6 +1,12 @@
 import numpy as np
-from nbody_sim.simulation import calculate_jacobian_determinant_in_time, explicit_euler_integrator, total_energy, velocity_verlet_integrator
-from nbody_sim.analytics.three_body import EquilaterTriangleSolution
+
+from nbody_sim.analytics.three_body import EquilateralTriangleSolution
+from nbody_sim.simulation import (
+    calculate_jacobian_determinant_in_time,
+    explicit_euler_integrator,
+    total_energy,
+)
+
 
 class TestConservationLaws:
     
@@ -9,7 +15,7 @@ class TestConservationLaws:
         The Total Hamiltonian (Kinetic + Potential) should be constant.
         """
         m = np.array([1.0, 1.0, 1.0])
-        solver = EquilaterTriangleSolution()
+        solver = EquilateralTriangleSolution()
         n_vars_truth = solver.generate_analytical_trajectory(
             m, d=1.0, G=integrator_args["G"], 
             time_steps=integrator_args["time_steps"], 

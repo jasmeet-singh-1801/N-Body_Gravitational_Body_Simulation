@@ -1,25 +1,23 @@
-import os
-import numpy as np
-from nbody_sim import config
 import json
 
-def random_scenario(n_bodies = 3, time_steps = 100, avg_position = 0, avg_velocity = 0, std_position = 10, std_velocity = 10, avg_mass = 100, std_mass = 10, central_body = False, cb_mass_mult = 500):
-    # Generate the array to hold the variables
-    time_steps = time_steps or config.DEFAULT_INTEGRATOR_ARGS["time_steps"]
-    n_vars = np.zeros((n_bodies, 2, 3, time_steps)) # number of bodies, variables, coordinates
+import numpy as np
 
-    # Generate the masses
+from nbody_sim import config
+
+
+def random_scenario(n_bodies=3, time_steps=100, avg_position=0, avg_velocity=0, std_position=10, std_velocity=10,
+                    avg_mass=100, std_mass=10, central_body=False, cb_mass_mult=500):
+    """Normally distributed masses, positions and velocities; optionally body 0 heavy and at rest at the origin."""
+    time_steps = time_steps or config.DEFAULT_INTEGRATOR_ARGS["time_steps"]
+    n_vars = np.zeros((n_bodies, 2, 3, time_steps))
+
     n_mass = np.abs(np.random.normal(avg_mass, std_mass, (n_bodies, 1)))
 
-    # Generate random positions and momenta:
-    # 0: position
     n_vars[0:n_bodies, 0, 0:3, 0] = np.random.normal(avg_position, std_position, (n_bodies, 3))
 
-    # 1: momentum
     n_vars[0:n_bodies, 1, 0:3, 0] = np.random.normal(avg_velocity, std_velocity, (n_bodies, 3)) * n_mass
 
     if central_body:
-        # Edit the first body to be more massive than what the normal distribution would allow
         n_mass[0] = cb_mass_mult * avg_mass
         n_vars[0, 0, 0:3, 0] = [0,0,0]
         n_vars[0, 1, 0:3, 0] = [0,0,0]
@@ -27,66 +25,76 @@ def random_scenario(n_bodies = 3, time_steps = 100, avg_position = 0, avg_veloci
     return n_vars, n_mass
 
 
-def consult_scenario(
-    scenario_name="figure-8",
-    time_steps=1000,
-):
-    """
-    Returns:
-        n_vars: np.ndarray of shape (n_bodies, 2, 3, time_steps)
-        n_mass: np.ndarray of shape (n_bodies,)
-    """
-    json_files = [pos_json for pos_json in os.listdir(config.ASSETS_DIR) if pos_json.endswith('.json')]
-
-    last_err = None
-    for path in json_files:
-        try:
-            with open(config.ASSETS_DIR / path, "r", encoding="utf-8") as f:
-                scenario_data = json.load(f)
-
-            scenarios = scenario_data.get("scenarios", {})
-            if scenario_name not in scenarios:
-                continue
-
-            sc = scenarios[scenario_name]
-            if "generate" in sc:
-                # initial data built from generator settings, e.g. a large galaxy
-                from nbody_sim.galaxy import generate_galaxy_disk_scenario
-                settings = {k: v for k, v in sc["generate"].items() if k != "function"}
-                sc = {**generate_galaxy_disk_scenario(**settings), **{k: v for k, v in sc.items() if k != "generate"}}
-            n_bodies = int(sc["number_of_bodies"])
-            n_mass = np.array(sc["masses"], dtype=float)
-            positions = np.array(sc["initial_positions"], dtype=float)
-            momenta = np.array(sc["initial_momenta"], dtype=float)
-
-            integrator_args = dict(sc.get("integrator_args", config.DEFAULT_INTEGRATOR_ARGS))
-            if "frozen_bodies" in sc:
-                integrator_args["frozen_bodies"] = sc["frozen_bodies"]
-            time_steps = integrator_args.get("time_steps", time_steps)
-            integrator_args.pop("time_steps", None)
-
-            # Build n_vars in the project's expected format
-            n_vars = np.zeros((n_bodies, 2, 3, time_steps), dtype=float)
-            n_vars[:, 0, :, 0] = positions
-            n_vars[:, 1, :, 0] = momenta
-
-            return n_vars, n_mass, integrator_args
-
-        except Exception as e:
-            last_err = e
-            continue
-
-    msg = f"Scenario '{scenario_name}' not found. Available: {list_scenarios()}"
-    raise ValueError(msg + (f". Last error: {last_err}" if last_err else ""))
+# old scenario names, still accepted
+ALIASES = {
+    "inner_solar_system_20240201": "inner-planets-2024-02-01",
+    "outer_solar_system_20240201": "outer-planets-2024-02-01",
+    "complete_solar_system_20240201": "solar-system-2024-02-01",
+    "inner_solar_system_20260301": "inner-planets-2026-03-01",
+    "outer_solar_system_20260301": "outer-planets-2026-03-01",
+    "complete_solar_system_20260301": "solar-system-2026-03-01",
+    "sun-planet": "star-planet",
+    "sun-4planet": "star-3planets",
+    "sun-4planet-1moon": "star-3planets-moon",
+    "sun-4planet-1moon2": "star-3planets-moon-opposite",
+    "star-4planets": "star-3planets",  # first version of the new names counted the star as a planet
+    "star-4planets-moon": "star-3planets-moon",
+    "star-4planets-moon-opposite": "star-3planets-moon-opposite",
+    "halley-style": "eccentric-binary",
+    "broucke-r-1": "broucke-r1",
+    "equilateral-triangle": "lagrange-triangle",
+    "two-fixed-centers": "two-fixed-centres",
+    "disk-galaxy-sparse": "disk-galaxy-200",
+    "disk-galaxy": "disk-galaxy-5000",
+}
 
 
-def _scenario_field(scenario_name, field):
+def resolve_name(name):
+    """Current name of a scenario, also for an old name."""
+    return ALIASES.get(name, name)
+
+
+def _find(scenario_name):
+    """Raw scenario dict from the asset files, or None."""
     for path in sorted(config.ASSETS_DIR.glob("*.json")):
         with open(path, "r", encoding="utf-8") as f:
             sc = json.load(f).get("scenarios", {}).get(scenario_name)
         if sc is not None:
-            return sc.get(field)
+            return sc
     return None
+
+
+def consult_scenario(scenario_name="figure-8", time_steps=1000):
+    """
+    Initial data of a scenario: n_vars (N, 2, 3, time_steps) with column 0 filled, masses (N,) and the
+    integrator arguments (dt, tolerance, ...). The scenario's own time_steps overrides the argument.
+    """
+    name = resolve_name(scenario_name)
+    sc = _find(name)
+    if sc is None:
+        raise ValueError(f"Scenario '{scenario_name}' not found. Available: {list_scenarios()}")
+    if "generate" in sc:
+        # initial data built from generator settings, e.g. a large galaxy
+        from nbody_sim.galaxy import generate_galaxy_disk_scenario
+        settings = {k: v for k, v in sc["generate"].items() if k != "function"}
+        sc = {**generate_galaxy_disk_scenario(**settings), **{k: v for k, v in sc.items() if k != "generate"}}
+    n_bodies = int(sc["number_of_bodies"])
+    n_mass = np.array(sc["masses"], dtype=float)
+
+    integrator_args = dict(sc.get("integrator_args", config.DEFAULT_INTEGRATOR_ARGS))
+    if "frozen_bodies" in sc:
+        integrator_args["frozen_bodies"] = sc["frozen_bodies"]
+    time_steps = integrator_args.pop("time_steps", time_steps)
+
+    n_vars = np.zeros((n_bodies, 2, 3, time_steps), dtype=float)
+    n_vars[:, 0, :, 0] = np.array(sc["initial_positions"], dtype=float)
+    n_vars[:, 1, :, 0] = np.array(sc["initial_momenta"], dtype=float)
+    return n_vars, n_mass, integrator_args
+
+
+def _scenario_field(scenario_name, field):
+    sc = _find(resolve_name(scenario_name))
+    return None if sc is None else sc.get(field)
 
 
 def body_names(scenario_name):
@@ -155,14 +163,10 @@ def list_scenarios():
             names += list(json.load(f).get("scenarios", {}))
     return names + ["random"]
 
-# --------------------------------------------------
-# Setup initial conditions for the system
-# --------------------------------------------------
+
 def setup_initial_conditions(scenario=None):
-    """
-    Initialize positions, momenta, and masses for the system.
-    """
-    scenario = scenario or config.DEFAULT_SCENARIO
+    """consult_scenario for a named scenario, or a random system of 10 bodies for "random"."""
+    scenario = resolve_name(scenario or config.DEFAULT_SCENARIO)
 
     if scenario == "random":
         n_vars, n_mass = random_scenario(

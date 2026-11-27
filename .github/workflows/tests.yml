@@ -19,6 +19,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - run: pip install -e ".[test]"
+      - run: pip install -e ".[test]" ruff==0.17.6
+      - run: ruff check .
       # tests that need internet (JPL Horizons) are skipped, see pyproject.toml
       - run: pytest -q

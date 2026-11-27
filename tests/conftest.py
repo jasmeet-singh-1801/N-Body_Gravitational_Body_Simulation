@@ -1,7 +1,8 @@
-import pytest
 import numpy as np
+import pytest
 
 from nbody_sim.simulation import symplectic_euler_integrator, velocity_verlet_integrator
+
 
 def pytest_configure(config):
     # also registered in pyproject.toml, repeated here for runs started outside the repository

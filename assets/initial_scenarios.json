@@ -42,7 +42,7 @@
         "tolerance": 1e-12
       }
     },
-    "broucke-r-1": {
+    "broucke-r1": {
       "number_of_bodies": 3,
       "masses": [1, 1, 1],
       "initial_positions": [
@@ -105,8 +105,9 @@
         "tolerance": 1e-12
       }
     },
-    "halley-style": {
+    "eccentric-binary": {
       "number_of_bodies": 2,
+      "body_names": ["star A", "star B"],
       "masses": [1.0, 1.0],
       "initial_positions": [
         [-1, 0, 0],
@@ -117,8 +118,9 @@
         [0.3, 0.3, 0.3]
       ]
     },
-    "sun-planet": {
+    "star-planet": {
       "number_of_bodies": 2,
+      "body_names": ["star", "planet"],
       "masses": [10, 0.1],
       "initial_positions": [
         [0, 0, 0],
@@ -131,6 +133,7 @@
     },
     "planet-moon": {
       "number_of_bodies": 2,
+      "body_names": ["planet", "moon"],
       "masses": [0.3, 0.001],
       "initial_positions": [
         [0, 0, 0],
@@ -141,8 +144,9 @@
         [0, 0.00087, 0]
       ]
     },
-    "sun-4planet": {
+    "star-3planets": {
       "number_of_bodies": 4,
+      "body_names": ["star", "planet 1", "planet 2", "planet 3"],
       "masses": [10, 0.1, 0.1, 0.3],
       "initial_positions": [
         [0, 0, 0],
@@ -157,8 +161,9 @@
         [0, 0.24, 0]
       ]
     },
-    "sun-4planet-1moon": {
+    "star-3planets-moon": {
       "number_of_bodies": 5,
+      "body_names": ["star", "planet 1", "planet 2", "planet 3", "moon"],
       "masses": [10, 0.1, 0.1, 0.3, 0.001],
       "initial_positions": [
         [0, 0, 0],
@@ -175,8 +180,9 @@
         [0, 0.00187, 0]
       ]
     },
-    "sun-4planet-1moon2": {
+    "star-3planets-moon-opposite": {
       "number_of_bodies": 5,
+      "body_names": ["star", "planet 1", "planet 2", "planet 3", "moon"],
       "masses": [10, 0.1, 0.1, 0.3, 0.001],
       "initial_positions": [
         [0, 0, 0],

@@ -1,24 +1,20 @@
-""" 3 different solar system simulation scenarios with real JPL Horizon data.
-
-This script:
-1. Fetches real solar system data from JPL Horizon for Feb 1, 2024
-2. Creates 3 different scenarios:
-   - Scenario 1: Inner Solar System (Sun, Mercury, Venus, Earth, Moon, Mars)
-   - Scenario 2: Outer Solar System (Sun, Jupiter, Saturn, Uranus, Neptune)
-   - Scenario 3: Complete Solar System (All planets and Moon)
-
-Before running, ensure these pacakges are installed:
-    pip install astroquery astropy numpy matplotlib
+"""
+Download solar system initial data from JPL Horizons and write assets/jpl_data_<epoch>.json with three
+scenarios: inner-planets (Sun, Mercury, Venus, Earth, Moon, Mars), outer-planets (Sun, Jupiter, Saturn,
+Uranus, Neptune) and solar-system (all of them). Needs internet access (astroquery).
 
 Usage:
-  python scripts/fetch_jpl_scenarios.py --steps 500 --dt 100 --G 1.0 --epoch "2024-02-01"
+    python scripts/fetch_jpl_scenarios.py --epoch 2024-02-01
+    python scripts/fetch_jpl_scenarios.py --epoch 2026-03-01 --scenario inner-planets
 """
 
 import argparse
-from pathlib import Path
 import json
+from pathlib import Path
+
 from nbody_sim.config import ASSETS_DIR
 from nbody_sim.jpl_data import fetch_scenarios_jpl
+
 
 def main():
     parser = argparse.ArgumentParser(
@@ -27,7 +23,7 @@ def main():
     )
     parser.add_argument("--epoch", type=str, default="2024-02-01", help="Epoch for retrieving data as: 'YYYY-MM-DD'")
     parser.add_argument("--out", default=str(ASSETS_DIR / 'jpl_data_{epoch}.json'), help='Output file (default: assets/jpl_data_{epoch}.json)')
-    parser.add_argument("--scenario", choices=["inner_solar_system", "outer_solar_system", "complete_solar_system", "all"], default="all", help="Fetch data only for a specific scenario (default: all)")
+    parser.add_argument("--scenario", choices=["inner-planets", "outer-planets", "solar-system", "all"], default="all", help="Fetch data only for a specific scenario (default: all)")
     args = parser.parse_args()
 
     output_path = Path(args.out.format(epoch=args.epoch.replace("-", "")))

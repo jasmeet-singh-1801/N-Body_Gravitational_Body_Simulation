@@ -1,14 +1,3 @@
-from . import vectorized
-from . import loop_based
-from . import p3m
-from . import barnes_hut
+from . import barnes_hut, loop_based, numba_jit, p3m, vectorized
 
-try:
-    from . import numba_jit
-    NUMBA_AVAILABLE = True
-except ImportError:
-    NUMBA_AVAILABLE = False
-
-__all__ = ['vectorized', 'loop_based', 'p3m', 'barnes_hut']
-if NUMBA_AVAILABLE:
-    __all__.append('numba_jit')
+__all__ = ['barnes_hut', 'loop_based', 'numba_jit', 'p3m', 'vectorized']

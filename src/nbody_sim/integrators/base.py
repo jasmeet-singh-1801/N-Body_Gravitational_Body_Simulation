@@ -21,17 +21,9 @@ class Integrator(ABC):
     @abstractmethod
     def step(self, n_vars, masses, t, dt, force_kernel, **kwargs):
         """
-        Advance the system by one time step.
-
-        Args:
-            n_vars: (N, 2, 3, T) array [bodies, pos/mom, xyz, time] - modified in-place
-            masses: (N,) or (N, 1) array of masses
-            t: Current time index
-            dt: Time step size
-            force_kernel: Function (positions, masses, **kwargs) -> accelerations
-            **kwargs: Additional arguments passed to force_kernel (G, tolerance, etc.)
+        Fill column t + 1 of n_vars (N, 2, 3, T) from column t. masses has shape (N, 1);
+        force_kernel(positions, masses, **kwargs) returns the accelerations.
         """
-        pass
 
     def run(self, n_vars, masses, time_steps, dt, show_progress=SHOW_PROGRESS_BAR, frozen_bodies=None,
             save_every=1, **kwargs):

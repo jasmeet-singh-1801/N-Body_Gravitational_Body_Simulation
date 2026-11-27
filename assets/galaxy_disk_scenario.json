@@ -1,6 +1,6 @@
 {
   "scenarios": {
-    "disk-galaxy-sparse": {
+    "disk-galaxy-200": {
       "number_of_bodies": 201,
       "masses": [
         50.0,
@@ -2237,7 +2237,7 @@
         "toomre_q": 1.5
       }
     },
-    "disk-galaxy": {
+    "disk-galaxy-5000": {
       "number_of_bodies": 5001,
       "generate": {
         "function": "disk_galaxy",

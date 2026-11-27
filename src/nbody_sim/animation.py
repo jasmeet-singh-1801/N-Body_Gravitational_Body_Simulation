@@ -6,6 +6,8 @@ animate_few_bodies:  orbits with fading trails. Planar systems are drawn flat,
 animate_many_bodies: face-on and edge-on view for disks, no trails.
 Both are drawn in the centre-of-mass frame and can show the energy error below.
 """
+import re
+
 import matplotlib.animation as mpl_animation
 import matplotlib.pyplot as plt
 import numpy as np
@@ -22,7 +24,9 @@ PALETTE = ["#ffd166", "#4cc9f0", "#f72585", "#80ed99", "#ff9f1c", "#b388ff",
 
 
 def pretty_name(name):
-    return name.replace("_", " ").replace("-", " ").strip().title()
+    words = name.replace("_", " ").replace("-", " ").split()
+    text = " ".join(w[:1].upper() + w[1:] for w in words)  # not .title(): "3planets" would become "3Planets"
+    return re.sub(r"(\d{4}) (\d{2}) (\d{2})", r"\1-\2-\3", text)  # keep dates
 
 
 def body_colors(n_mass):
@@ -77,6 +81,97 @@ def plane_of_motion(q, flatness=0.05):
         basis = vt[:2]
         labels = ["in-plane 1", "in-plane 2"]
     return basis, labels, planar
+
+
+def find_satellite(n_vars, n_mass):
+    """
+    First (moon, host) pair: the moon's nearest body is heavier, but light compared to the heaviest, and the
+    moon stays inside its Hill radius a (m_host / 3 m_central)^(1/3), where the host's pull beats the
+    tide of the central body. None if there is no such pair.
+    """
+    m = n_mass.ravel()
+    q = n_vars[:, 0]
+    central = np.argmax(m)
+    for i in np.argsort(m):
+        if i == central:
+            continue
+        d = np.linalg.norm(q - q[i], axis=1).mean(axis=1)
+        d[i] = np.inf
+        host = int(np.argmin(d))
+        # the Hill radius only means something if the host is much lighter than the central body
+        if host != central and m[i] < m[host] < 0.1 * m[central]:
+            a = np.linalg.norm(q[host] - q[central], axis=0).mean()
+            hill = a * (m[host] / (3 * m[central])) ** (1 / 3)
+            if np.linalg.norm(q[i] - q[host], axis=0).max() < hill:
+                return int(i), host
+    return None
+
+
+def satellite_view(n_vars, n_mass, body_names=None):
+    """
+    Data for a zoomed panel of a moon around its host, or None: positions relative to the host
+    in the moon's orbit plane (2, T), samples per moon orbit, label and the two body indices.
+    """
+    pair = find_satellite(n_vars, n_mass)
+    if pair is None:
+        return None
+    moon, host = pair
+    rel = n_vars[moon, 0] - n_vars[host, 0]                       # (3, T)
+    basis, _, _ = plane_of_motion(rel[None], flatness=1.0)
+    xy = basis @ rel
+    turns = abs(np.unwrap(np.arctan2(xy[1], xy[0]))[-1] - np.arctan2(xy[1], xy[0])[0]) / (2 * np.pi)
+    per_orbit = int(rel.shape[1] / turns) if turns >= 1 else rel.shape[1]
+    names = body_names or [f"body {k + 1}" for k in range(len(n_mass))]
+    return {"xy": xy, "per_orbit": per_orbit, "turns": turns, "moon": moon, "host": host,
+            "label": f"{names[moon].title()} around {names[host].title()}"}
+
+
+def emptiest_corner(ax, points, size=0.3, avoid=("upper right",)):
+    """
+    Inset box [x0, y0, w, h] in axes coordinates for the corner of ax with the fewest of the data
+    points (2, M) under it, so the inset does not hide orbits. Corners in `avoid` (legend) come last.
+    """
+    ax.apply_aspect()
+    (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
+    u = (points[0] - x0) / (x1 - x0)
+    v = (points[1] - y0) / (y1 - y0)
+    pad = 0.02
+    corners = {"lower left": (pad, pad), "lower right": (1 - pad - size, pad),
+               "upper left": (pad, 1 - pad - size), "upper right": (1 - pad - size, 1 - pad - size)}
+
+    def covered(name):
+        a, b = corners[name]
+        inside = np.count_nonzero((u > a) & (u < a + size) & (v > b) & (v < b + size))
+        return (name in avoid, inside)
+
+    a, b = corners[min(corners, key=covered)]
+    return [a, b, size, size]
+
+
+def _satellite_panel(ax, view, colors, sizes, stride, main_extent):
+    """Draws the moon around its host into ax; returns a function that draws frame i."""
+    _style_axis(ax)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    xy = view["xy"]
+    r = 1.25 * np.abs(xy).max()
+    ax.set_xlim(-r, r)
+    ax.set_ylim(-r, r)
+    ax.set_aspect("equal")
+    ax.text(0.5, 0.97, f"{view['label']}, zoom x{main_extent / r:.0f}", transform=ax.transAxes, ha="center",
+            va="top", color=FOREGROUND, fontsize=7)
+    ax.scatter([0], [0], s=sizes[view["host"]], c=[colors[view["host"]]], zorder=3)
+    trail, = ax.plot([], [], color=colors[view["moon"]], lw=1.2, alpha=0.8)
+    dot = ax.scatter([xy[0, 0]], [xy[1, 0]], s=max(sizes[view["moon"]], 20), c=[colors[view["moon"]]], zorder=4)
+
+    def update(i):
+        k = min(i * stride, xy.shape[1] - 1)
+        start = max(0, k - view["per_orbit"])
+        trail.set_data(xy[0, start:k + 1], xy[1, start:k + 1])
+        dot.set_offsets([xy[:, k]])
+        return trail, dot
+
+    return update
 
 
 def _style_axis(ax):
@@ -135,10 +230,13 @@ def _fading_colors(rgba, n_segments, max_alpha):
 
 
 def animate_few_bodies(n_vars, n_mass, dt, save_path, title="N-Body Simulation", subtitle="",
-                       body_names=None, hamiltonian=None, trail_frames=200, fps=20, show=False):
+                       body_names=None, hamiltonian=None, trail_frames=200, fps=20, show=False,
+                       satellite=None, satellite_stride=1):
     """
     n_vars are the frames to show (N, 2, 3, F), dt the time between frames.
     hamiltonian (F,) adds the energy error panel. show opens a window after saving.
+    satellite (from satellite_view, may use finer data with satellite_stride samples per frame)
+    adds a zoomed panel of a moon around its planet, which is too close to see at full scale.
     """
     q = com_positions(n_vars, n_mass)
     n_bodies, _, n_frames = q.shape
@@ -190,6 +288,14 @@ def animate_few_bodies(n_vars, n_mass, dt, save_path, title="N-Body Simulation",
     _titles(fig, title, subtitle)
     clock = fig.text(0.1, 0.9, "", color=FOREGROUND, family="monospace", fontsize=10)
     energy = _energy_panel(fig, [0.1, 0.06, 0.8, 0.14], t, hamiltonian) if hamiltonian is not None else None
+    inset = None
+    if satellite is not None:
+        if planar:
+            box = ax.inset_axes(emptiest_corner(ax, coords.transpose(1, 0, 2).reshape(2, -1)))
+        else:
+            x0, y0, w, _ = main_rect
+            box = fig.add_axes([x0, y0, 0.26 * w, 0.26 * w * 8 / fig.get_figheight()])
+        inset = _satellite_panel(box, satellite, colors, sizes, satellite_stride, extent)
     rgba = [np.array(plt.matplotlib.colors.to_rgba(c)) for c in colors]
     view_azim = ax.azim if not planar else None
 
@@ -212,6 +318,8 @@ def animate_few_bodies(n_vars, n_mass, dt, save_path, title="N-Body Simulation",
         clock.set_text(f"t = {t[i]:.2f}")
         if energy is not None:
             energy(i)
+        if inset is not None:
+            inset(i)
         return trails, halos, core, glow, clock
 
     ani = mpl_animation.FuncAnimation(fig, update, frames=n_frames, interval=1000 / fps)

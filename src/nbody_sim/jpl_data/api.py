@@ -1,15 +1,19 @@
-from astroquery.jplhorizons import Horizons
-from astropy.time import Time
 import numpy as np
+from astropy.time import Time
+from astroquery.jplhorizons import Horizons
+
+from nbody_sim import utils
+
 from .constants import (
     AU,
     DAY,
-    PLANET_MASSES,
+    MOON_SUBSTEPS,
     NAME_TO_ID,
+    PLANET_MASSES,
     RECOMMENDED_INTEGRATOR_ARGS,
     SCENARIOS,
 )
-from nbody_sim import utils
+
 
 def fetch_body(name: str, epoch_iso: str) -> tuple[float, list, list]:
     """Fetch position (m) and momentum (kg*m/s) for `name` at `epoch_iso`.
@@ -76,14 +80,15 @@ def build_scenario_jpl(bodies: list[str], epoch_iso: str, scenario_name: str = "
         "initial_positions": positions.tolist(),
         "initial_momenta": momenta.tolist(),
         "integrator_args": {
-            "dt": dt,
+            "dt": dt / MOON_SUBSTEPS if "moon" in bodies else dt,
             "tolerance": RECOMMENDED_INTEGRATOR_ARGS["tolerance"] / length_scale,
             "time_steps": RECOMMENDED_INTEGRATOR_ARGS["time_steps"],
+            **({"save_every": MOON_SUBSTEPS} if "moon" in bodies else {}),
         },
         "body_names": bodies,
         "epoch": epoch_iso
     }
-    scenario_name = scenario_name.lower() + '_' + epoch_iso.replace("-", "")
+    scenario_name = scenario_name.lower() + '-' + epoch_iso
     return {scenario_name: scenario}
 
 def fetch_scenarios_jpl(chosen_scenario: str, epoch_iso: str) -> dict[str, dict]:
@@ -99,7 +104,7 @@ def fetch_scenarios_jpl(chosen_scenario: str, epoch_iso: str) -> dict[str, dict]
     for key, info in scenarios.items():
         try:
             scenario_data = build_scenario_jpl(info['bodies'], epoch_iso, scenario_name=key)
-            full_key = key + '_' + epoch_iso.replace("-", "")
+            full_key = key + '-' + epoch_iso
             all_data[full_key] = scenario_data[full_key]
         except Exception as e:
             print(f"  ERROR fetching scenario '{key}': {e}")

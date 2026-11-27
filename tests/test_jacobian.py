@@ -19,7 +19,7 @@ def _dets(integrator, name="figure-8", steps=300, dt=0.01, **kw):
 
 
 @pytest.mark.parametrize("integrator", [velocity_verlet_integrator, symplectic_euler_integrator])
-@pytest.mark.parametrize("name", ["figure-8", "sun-4planet-1moon", "euler-collinear"])
+@pytest.mark.parametrize("name", ["figure-8", "star-3planets-moon", "euler-collinear"])
 def test_symplectic_integrators_preserve_volume(integrator, name):
     assert np.abs(np.cumprod(_dets(integrator, name)) - 1).max() < 1e-7
 

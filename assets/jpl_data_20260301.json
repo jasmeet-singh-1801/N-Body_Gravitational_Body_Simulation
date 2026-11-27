@@ -1,6 +1,6 @@
 {
   "scenarios": {
-    "inner_solar_system_20260301": {
+    "inner-planets-2026-03-01": {
       "number_of_bodies": 6,
       "length_scale": 129930059093.08083,
       "mass_scale": 1.9884818851100002e+30,
@@ -77,9 +77,10 @@
         ]
       ],
       "integrator_args": {
-        "dt": 0.021252644115216983,
+        "dt": 0.005313161028804246,
         "tolerance": 7.696448435258606e-24,
-        "time_steps": 1825
+        "time_steps": 1825,
+        "save_every": 4
       },
       "body_names": [
         "sun",
@@ -91,7 +92,7 @@
       ],
       "epoch": "2026-03-01"
     },
-    "outer_solar_system_20260301": {
+    "outer-planets-2026-03-01": {
       "number_of_bodies": 5,
       "length_scale": 2493946488680.1226,
       "mass_scale": 1.991125693e+30,
@@ -170,7 +171,7 @@
       ],
       "epoch": "2026-03-01"
     },
-    "complete_solar_system_20260301": {
+    "solar-system-2026-03-01": {
       "number_of_bodies": 10,
       "length_scale": 1766356150102.596,
       "mass_scale": 1.99113757811e+30,
@@ -291,9 +292,10 @@
         ]
       ],
       "integrator_args": {
-        "dt": 0.00042427732934958344,
+        "dt": 0.00010606933233739586,
         "tolerance": 5.661372424479155e-25,
-        "time_steps": 10000
+        "time_steps": 10000,
+        "save_every": 4
       },
       "body_names": [
         "sun",

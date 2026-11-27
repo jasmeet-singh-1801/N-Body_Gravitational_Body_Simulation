@@ -1,26 +1,21 @@
 """
-Unified error analysis for N-body exact solutions.
-Handles both 2-body (Keplerian) and 3-body (Euler/Lagrange) analytical solutions.
-All plots are designed with professional, publication-quality styling.
+Comparison of the integrators with exact solutions: two-body (Kepler) and three-body (Euler, Lagrange)
+orbits, Kepler's laws for a simulated orbit, and convergence with dt. Used by scripts/run_validation.py.
 """
 
-import numpy as np
-import matplotlib.pyplot as plt
-from matplotlib.gridspec import GridSpec
-from matplotlib.ticker import AutoMinorLocator
 from pathlib import Path
-from typing import Optional, Union, Tuple, List, Dict
+from typing import Dict, List, Optional, Tuple, Union
 
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.gridspec import GridSpec
 
-# ============================================================================
-# STYLING - Professional, consistent look across all plots
-# ============================================================================
 
 def set_publication_style():
-    """Apply publication-quality styling to all plots."""
+    """Matplotlib settings shared by the validation figures."""
     plt.rcParams.update({
-        'font.family': 'sans-serif', 
-        'font.sans-serif': ['DejaVu Sans', 'Arial', 'Helvetica'], 
+        'font.family': 'sans-serif',
+        'font.sans-serif': ['DejaVu Sans', 'Arial', 'Helvetica'],
         'font.size': 11,
         'axes.labelsize': 12,
         'axes.titlesize': 14,
@@ -38,10 +33,6 @@ def set_publication_style():
         'grid.linewidth': 0.5,
     })
 
-
-# ============================================================================
-# KEPLER CHECKS
-# ============================================================================
 
 def pericentre_times(r, dt):
     """Times of the minima of r(t), refined with a parabola through the three samples around each."""
@@ -103,10 +94,6 @@ def energy_rating(error):
             return word, f"{word}: relative energy error {error:.1e} is {reason}"
 
 
-# ============================================================================
-# CORE DATA GENERATION - Unified for 2-body and 3-body
-# ============================================================================
-
 def generate_comparison_data(
     n_bodies: int,
     solver_type: str,
@@ -120,44 +107,18 @@ def generate_comparison_data(
     **solver_params
 ) -> Dict:
     """
-    Generate both analytical and numerical solutions for comparison.
-    
-    Parameters
-    ----------
-    n_bodies : int
-        Number of bodies (2 or 3)
-    solver_type : str
-        'two_body', 'euler_collinear', or 'lagrange_equilateral'
-    masses : np.ndarray
-        Masses of bodies
-    initial_conditions : np.ndarray
-        Initial conditions array [n_bodies, 2, 3, time_steps] (only t=0 used)
-    G : float
-        Gravitational constant
-    dt : float
-        Time step size
-    time_steps : int
-        Number of time steps
-    integrator_func : callable
-        Numerical integrator function
-    integrator_args : dict
-        Additional arguments for integrator
-    **solver_params
-        Additional parameters for specific solvers (R, d, etc.)
-    
-    Returns
-    -------
-    dict
-        Dictionary containing analytical and numerical solutions, errors, and metadata
+    Exact and numerical solution from the same initial state, with the position error per body
+    and the relative energy error. solver_type: 'two_body', 'euler_collinear' or 'lagrange_equilateral';
+    solver_params go to the exact solution (R for Euler, d for Lagrange). Only column 0 of
+    initial_conditions is used. Returns a dict that the plot functions below take.
     """
     print(f"\n  Generating {solver_type} comparison data...")
-    
-    # ===== Generate analytical solution based on type =====
+
     if n_bodies == 2:
         from nbody_sim.analytics.two_body import TwoBodySolution
         solver = TwoBodySolution()
-        
-        # 2-body solver modifies the input array, so we need a copy
+
+        # the two-body solver writes into its input
         n_vars_truth = initial_conditions.copy()
         n_vars_truth = solver.generate_analytical_trajectory(
             time_steps, dt, n_vars_truth, masses
@@ -165,10 +126,8 @@ def generate_comparison_data(
         solver_name = 'Two-Body Keplerian'
 
     elif n_bodies == 3:
-        from nbody_sim.analytics.three_body import (
-            EulerCollinearSolution, EquilaterTriangleSolution
-        )
-        
+        from nbody_sim.analytics.three_body import EquilateralTriangleSolution, EulerCollinearSolution
+
         if solver_type == 'euler_collinear':
             solver = EulerCollinearSolution()
             R = solver_params.get('R', 2.0)
@@ -176,9 +135,9 @@ def generate_comparison_data(
                 masses, R, G, time_steps, dt  # Note: order is (m, R, G, time_steps, dt)
             )
             solver_name = 'Euler Collinear'
-            
+
         elif solver_type == 'lagrange_equilateral':
-            solver = EquilaterTriangleSolution()
+            solver = EquilateralTriangleSolution()
             d = solver_params.get('d', 1.0)
             n_vars_truth = solver.generate_analytical_trajectory(
                 masses, d, G, time_steps, dt  # Note: order is (m, d, G, time_steps, dt)
@@ -188,8 +147,7 @@ def generate_comparison_data(
             raise ValueError(f"Unknown 3-body solver type: {solver_type}")
     else:
         raise ValueError(f"Unsupported n_bodies: {n_bodies}")
-    
-    # ===== Run numerical simulation =====
+
     n_vars_sim = integrator_func(
         initial_conditions.copy(),
         masses,
@@ -198,20 +156,17 @@ def generate_comparison_data(
         G=G,
         **integrator_args
     )
-    
-    # ===== Calculate errors =====
+
     pos_truth = n_vars_truth[:, 0, :, :]  # [n_bodies, 3, time_steps]
     pos_sim = n_vars_sim[:, 0, :, :]
-    
-    # Position error (Euclidean distance per body)
+
     position_error = np.linalg.norm(pos_sim - pos_truth, axis=1)  # [n_bodies, time_steps]
-    
-    # Energy error
+
     from nbody_sim.simulation import total_energy
     H_truth, _, _ = total_energy(n_vars_truth, masses, time_steps, G)
     H_sim, _, _ = total_energy(n_vars_sim, masses, time_steps, G)
     energy_error = np.abs((H_sim - H_truth) / H_truth[0])
-    
+
     return {
         'analytical': n_vars_truth,
         'numerical': n_vars_sim,
@@ -225,10 +180,6 @@ def generate_comparison_data(
         'G': G
     }
 
-
-# ============================================================================
-# PLOT 1: Comprehensive Error Analysis (for both 2-body and 3-body)
-# ============================================================================
 
 def plot_error_analysis_comprehensive(
     comparison_data: Dict,
@@ -320,10 +271,6 @@ def plot_error_analysis_comprehensive(
     return fig
 
 
-# ============================================================================
-# PLOT 2: Kepler's Laws Verification (Specific to 2-body)
-# ============================================================================
-
 def plot_kepler_laws_verification(
     comparison_data: Dict,
     save_path: Optional[Union[str, Path]] = None,
@@ -331,106 +278,78 @@ def plot_kepler_laws_verification(
     figsize: Tuple[int, int] = (16, 12)
 ) -> plt.Figure:
     """
-    Verify Kepler's three laws using 2-body simulation data.
-    
-    Shows:
-    - Law 1: Elliptical orbits (trajectory with foci)
-    - Law 2: Equal areas in equal times (area swept over time)
-    - Law 3: Period² ∝ semi-major axis³
-    - Orbital elements summary
-    
-    Parameters
-    ----------
-    comparison_data : dict
-        Output from generate_comparison_data() for 2-body case
-    save_path : str or Path, optional
-        Path to save figure
-    show : bool
-        Whether to display the plot
-    figsize : tuple
-        Figure size
-    
-    Returns
-    -------
-    matplotlib.figure.Figure
+    Kepler's laws for a two-body run (comparison_data from generate_comparison_data): the relative
+    orbit with its focus, the swept area against time, T^2 against a^3, and the measured deviations.
     """
     set_publication_style()
-    
-    # Verify this is 2-body data
+
     if comparison_data['n_bodies'] != 2:
         raise ValueError("Kepler's laws verification only works for 2-body data")
-    
+
     fig = plt.figure(figsize=figsize)
     gs = GridSpec(2, 2, figure=fig, height_ratios=[1, 1], width_ratios=[1, 1],
                   hspace=0.3, wspace=0.3)
-    
-    # Extract data
+
     n_vars = comparison_data['numerical']  # Use numerical solution
     masses = comparison_data['masses']
     dt = comparison_data['dt']
     time_steps = comparison_data['time_steps']
-    
+
     positions = n_vars[:, 0, :, :]  # [2, 3, time_steps]
     time = np.arange(time_steps) * dt
-    
-    # Calculate relative position (body 2 relative to body 1)
+
     r_rel = positions[1, :, :] - positions[0, :, :]  # [3, time_steps]
     r_mag = np.linalg.norm(r_rel, axis=0)
-    
-    # ===== TOP LEFT: Kepler's 1st Law - Elliptical Orbits =====
+
     ax1 = fig.add_subplot(gs[0, 0])
-    
+
     # relative orbit of body 1 around body 0; its focus is the origin
     ax1.plot(r_rel[0, :], r_rel[1, :], 'b-', linewidth=2.5, label='Relative orbit', alpha=0.8)
     ax1.plot(0.0, 0.0, 'r*', markersize=15, label='Focus (body 0)')
-    
-    # Calculate and mark periapsis and apoapsis
+
     r_max_idx = np.argmax(r_mag)
     r_min_idx = np.argmin(r_mag)
-    
+
     ax1.plot(r_rel[0, r_min_idx], r_rel[1, r_min_idx], 'go', markersize=10,
             markeredgecolor='black', label='Periapsis')
     ax1.plot(r_rel[0, r_max_idx], r_rel[1, r_max_idx], 'ro', markersize=10,
             markeredgecolor='black', label='Apoapsis')
-    
+
     ax1.set_xlabel('X Position', fontweight='bold')
     ax1.set_ylabel('Y Position', fontweight='bold')
     ax1.set_title('Kepler\'s 1st Law: Elliptical Orbits', fontweight='bold', fontsize=14)
     ax1.set_aspect('equal', adjustable='datalim')
     ax1.grid(True, alpha=0.3)
     ax1.legend(loc='best', fontsize=9)
-    
-    # ===== TOP RIGHT: Kepler's 2nd Law - Equal Areas =====
+
+    # second law: equal areas in equal times, so the swept area grows linearly
     ax2 = fig.add_subplot(gs[0, 1])
-    
-    # Calculate area swept over time
+
     areas = []
     for t in range(1, time_steps):
-        # Area of triangle formed by r(t-1), r(t), and focus (origin)
+        # triangle between r(t-1), r(t) and the focus
         r1 = r_rel[:, t-1]
         r2 = r_rel[:, t]
         area = 0.5 * abs(r1[0] * r2[1] - r1[1] * r2[0])  # x,y components only
         areas.append(area)
-    
+
     areas = np.array(areas)
     cumulative_area = np.cumsum(areas)
-    
-    # Plot cumulative area (should be linear)
+
     ax2.plot(time[1:], cumulative_area, 'g-', linewidth=2, label='Cumulative area swept')
-    
-    # Fit linear trend
+
     coeffs = np.polyfit(time[1:], cumulative_area, 1)
     linear_fit = coeffs[0] * time[1:] + coeffs[1]
-    ax2.plot(time[1:], linear_fit, 'r--', linewidth=1.5, 
+    ax2.plot(time[1:], linear_fit, 'r--', linewidth=1.5,
             label=f'Linear fit (slope = {coeffs[0]:.4f})')
-    
+
     ax2.set_xlabel('Time', fontweight='bold')
     ax2.set_ylabel('Cumulative Area Swept', fontweight='bold')
     ax2.set_title('Kepler\'s 2nd Law: Equal Areas in Equal Times', fontweight='bold', fontsize=14)
     ax2.grid(True, alpha=0.3)
     ax2.legend(loc='best', fontsize=9)
-    
-    # ===== BOTTOM LEFT: Kepler's 3rd Law - T² ∝ a³ =====
+
+    # third law: T^2 = 4 pi^2 a^3 / (G M)
     ax3 = fig.add_subplot(gs[1, 0])
 
     mu = comparison_data.get('G', 1.0) * np.sum(masses)
@@ -441,41 +360,34 @@ def plot_kepler_laws_verification(
 
     a = checks["a"]
 
-    # Theoretical relation: T² = (4π²/GM) * a³
     G_val = comparison_data.get('G', 1.0)
     M = np.sum(masses)
     theoretical_T2 = (4 * np.pi**2 / (G_val * M)) * a**3
 
-    # Plot the data
     if period_found and period > 0:
-        # Plot the measured point
-        ax3.scatter(a**3, period**2, s=200, c='b', marker='o', 
+        ax3.scatter(a**3, period**2, s=200, c='b', marker='o',
                 edgecolors='black', linewidth=2, zorder=5, label='Measured')
-        
-        # Plot theoretical line
+
         a3_range = np.linspace(0, max(a**3 * 1.5, 0.1), 100)
         T2_theory = (4 * np.pi**2 / (G_val * M)) * a3_range
-        ax3.plot(a3_range, T2_theory, 'r-', linewidth=2, 
+        ax3.plot(a3_range, T2_theory, 'r-', linewidth=2,
                 label=f'T² = ({4*np.pi**2/(G_val*M):.2f})·a³')
-        
-        # Add text with values
+
         error_pct = checks["law3"] * 100
         kepler_text = (f"Measured: a = {a:.3f}, T = {period:.3f}\n"
                     f"a³ = {a**3:.3f}, T² = {period**2:.3f}\n"
                     f"Theoretical T² = {theoretical_T2:.3f}\n"
                     f"Error: {error_pct:.2f}%")
-        
+
         ax3.text(0.05, 0.95, kepler_text, transform=ax3.transAxes,
                 fontsize=10, verticalalignment='top',
                 bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8))
     else:
-        # Plot just the theoretical line without measured point
         a3_range = np.linspace(0, a**3 * 1.5, 100)
         T2_theory = (4 * np.pi**2 / (G_val * M)) * a3_range
-        ax3.plot(a3_range, T2_theory, 'r--', linewidth=2, 
+        ax3.plot(a3_range, T2_theory, 'r--', linewidth=2,
                 label=f'Theoretical: T² = ({4*np.pi**2/(G_val*M):.2f})·a³')
-        
-        # Show message
+
         ax3.text(0.5, 0.5, "Fewer than two pericentre passages\n"
                         "Run the simulation longer\n"
                         f"Estimated a³ = {a**3:.3f}",
@@ -488,86 +400,76 @@ def plot_kepler_laws_verification(
     ax3.set_title('Kepler\'s 3rd Law: T² ∝ a³', fontweight='bold', fontsize=14)
     ax3.grid(True, alpha=0.3)
     ax3.legend(loc='best', fontsize=9)
-    
-    # ===== BOTTOM RIGHT: Orbital Elements Summary =====
+
     ax4 = fig.add_subplot(gs[1, 1])
     ax4.axis('off')
-    
+
     e_mag = checks["e"]
     h_mag = checks["h"]
     r0 = r_rel[:, 0]
     E = v_rel[:, 0] @ v_rel[:, 0] / 2 - mu / np.linalg.norm(r0)
 
-    # Determine orbit type
     if e_mag < 0.01:
         orbit_type = "Circular"
     elif e_mag < 0.9:
         orbit_type = "Elliptical"
- 
+
     elif e_mag < 1.0:
         orbit_type = "Highly elliptical"
 
     elif abs(e_mag - 1.0) < 0.01:
         orbit_type = "Parabolic"
- 
+
     else:
         orbit_type = "Hyperbolic"
-    
-    # Create summary text - with conditional period display
+
     summary_text = (
         f"ORBITAL ELEMENTS\n\n"
         f"    Orbit Type: {orbit_type}\n"
         f"    Eccentricity (e): {e_mag:.6f}\n\n"
         f"    Semi-major axis (a): {a:.6f}\n"
     )
-    
-    # Only show period if it was detected
+
     if period_found and period > 0:
         summary_text += f"    Period (T): {period:.6f}\n"
     else:
-        summary_text += f"    Period: Not detected\n"
-    
+        summary_text += "    Period: Not detected\n"
+
     summary_text += (
         f"\nAngular momentum: {h_mag:.6f}\n"
         f"   Specific energy: {E:.6f}\n\n"
         f"   Periapsis: {np.min(r_mag):.6f}\n"
         f"   Apoapsis: {np.max(r_mag):.6f}\n"
     )
-    
+
     # pass / fail from the measured deviations
     summary_text += "\nDeviation from Kepler (tolerance)\n"
     for law, name in [("law1", "1st, conic"), ("law2", "2nd, areas"), ("law3", "3rd, T^2/a^3")]:
         ok = checks[law] < KEPLER_TOLERANCE[law]
         summary_text += f"   {name:13s} {checks[law]:.1e} ({KEPLER_TOLERANCE[law]:.0e}) {'pass' if ok else 'FAIL'}\n"
-    
+
     ax4.text(0.1, 0.95, summary_text, transform=ax4.transAxes,
             fontsize=11, verticalalignment='top', family='monospace',
             bbox=dict(boxstyle='round', facecolor='#E6F3FF', alpha=0.9, edgecolor='black'))
-    
 
-    
     plt.suptitle('Kepler\'s Laws Verification - 2-Body Problem',
                 fontsize=16, fontweight='bold')
-    
+
     fig.tight_layout()
-    
+
     if save_path:
         save_path = Path(save_path)
         save_path.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(save_path, dpi=150, bbox_inches='tight')
         print(f"  Kepler's laws plot saved to: {save_path}")
-    
+
     if show:
         plt.show()
     else:
         plt.close(fig)
-    
+
     return fig
 
-
-# ============================================================================
-# PLOT 3: Comparison between 2-body and 3-body errors
-# ============================================================================
 
 def plot_error_comparison(
     two_body_data: Dict,
@@ -576,101 +478,68 @@ def plot_error_comparison(
     show: bool = True,
     figsize: Tuple[int, int] = (16, 10)
 ) -> plt.Figure:
-    """
-    Compare error characteristics between 2-body and 3-body solutions.
-    
-    Parameters
-    ----------
-    two_body_data : dict
-        Output from generate_comparison_data() for 2-body case
-    three_body_data : dict
-        Output from generate_comparison_data() for 3-body case
-    save_path : str or Path, optional
-        Path to save figure
-    show : bool
-        Whether to display the plot
-    figsize : tuple
-        Figure size
-    
-    Returns
-    -------
-    matplotlib.figure.Figure
-    """
+    """Energy and position errors of a two-body and a three-body run side by side, with a table."""
     set_publication_style()
-    
+
     fig = plt.figure(figsize=figsize)
     gs = GridSpec(2, 2, figure=fig, height_ratios=[1, 0.65],
                   hspace=0.3, wspace=0.3)
-    
-    # Extract data
+
     time_2b = np.arange(two_body_data['time_steps']) * two_body_data['dt']
     time_3b = np.arange(three_body_data['time_steps']) * three_body_data['dt']
-    
+
     energy_error_2b = two_body_data['energy_error']
     energy_error_3b = three_body_data['energy_error']
-    
+
     pos_error_2b = np.mean(two_body_data['position_error'], axis=0)
     pos_error_3b = np.mean(three_body_data['position_error'], axis=0)
-    
-    # ===== TOP LEFT: Energy Error Comparison =====
+
     ax1 = fig.add_subplot(gs[0, 0])
-    
-    ax1.semilogy(time_2b, energy_error_2b + 1e-16, 'b-', linewidth=2, 
+
+    ax1.semilogy(time_2b, energy_error_2b + 1e-16, 'b-', linewidth=2,
                 label=f'2-Body ({two_body_data["solver_type"]})')
     ax1.semilogy(time_3b, energy_error_3b + 1e-16, 'r-', linewidth=2,
                 label=f'3-Body ({three_body_data["solver_type"]})')
-    
+
     ax1.set_xlabel('Time', fontweight='bold')
     ax1.set_ylabel('Relative Energy Error', fontweight='bold')
     ax1.set_title('Energy Error Comparison', fontweight='bold', fontsize=13)
     ax1.grid(True, alpha=0.3, which='both')
     ax1.legend(loc='best', fontsize=10)
-    
-    # ===== TOP RIGHT: Position Error Comparison =====
+
     ax2 = fig.add_subplot(gs[0, 1])
-    
+
     ax2.semilogy(time_2b, pos_error_2b + 1e-16, 'b-', linewidth=2, label='2-Body')
     ax2.semilogy(time_3b, pos_error_3b + 1e-16, 'r-', linewidth=2, label='3-Body')
-    
+
     ax2.set_xlabel('Time', fontweight='bold')
     ax2.set_ylabel('Mean Position Error', fontweight='bold')
     ax2.set_title('Position Error Comparison', fontweight='bold', fontsize=13)
     ax2.grid(True, alpha=0.3, which='both')
     ax2.legend(loc='best', fontsize=10)
-    
-    # ===== BOTTOM: Statistics and Analysis =====
+
     ax3 = fig.add_subplot(gs[1, :])
     ax3.axis('off')
-    
-    # Calculate statistics
+
     final_energy_2b = energy_error_2b[-1]
     final_energy_3b = energy_error_3b[-1]
-    
+
     max_energy_2b = np.max(energy_error_2b)
     max_energy_3b = np.max(energy_error_3b)
-    
+
     final_pos_2b = pos_error_2b[-1]
     final_pos_3b = pos_error_3b[-1]
-    
+
     max_pos_2b = np.max(pos_error_2b)
     max_pos_3b = np.max(pos_error_3b)
-    
-    # Determine which is better
+
     if final_energy_2b < final_energy_3b:
         energy_better = "2-Body"
         energy_ratio = final_energy_3b / final_energy_2b
     else:
         energy_better = "3-Body"
         energy_ratio = final_energy_2b / final_energy_3b
-    
-    if final_pos_2b < final_pos_3b:
-        pos_better = "2-Body"
-        pos_ratio = final_pos_3b / final_pos_2b
-    else:
-        pos_better = "3-Body"
-        pos_ratio = final_pos_2b / final_pos_3b
-    
-    # comparison table
+
     ax3.axis('off')
     rows = [["final energy error", f"{final_energy_2b:.1e}", f"{final_energy_3b:.1e}"],
             ["largest energy error", f"{max_energy_2b:.1e}", f"{max_energy_3b:.1e}"],
@@ -687,29 +556,25 @@ def plot_error_comparison(
              f"At the same dt the {energy_better} run has the {energy_ratio:.0f}x smaller final energy error;\n"
              "a larger error at the same dt usually means a closer approach between bodies.",
              transform=ax3.transAxes, ha='center', va='bottom', fontsize=10)
-    
+
     plt.suptitle('2-Body vs 3-Body: Numerical Error Comparison',
                 fontsize=16, fontweight='bold')
-    
+
     fig.tight_layout()
-    
+
     if save_path:
         save_path = Path(save_path)
         save_path.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(save_path, dpi=150, bbox_inches='tight')
         print(f"  Error comparison saved to: {save_path}")
-    
+
     if show:
         plt.show()
     else:
         plt.close(fig)
-    
+
     return fig
 
-
-# ============================================================================
-# PLOT 4: Convergence Study (works for both 2-body and 3-body)
-# ============================================================================
 
 def plot_error_convergence(
     dt_values: List[float],
@@ -720,57 +585,30 @@ def plot_error_convergence(
     show: bool = True,
     figsize: Tuple[int, int] = (10, 8)
 ) -> plt.Figure:
-    """
-    Plot convergence study results for any solver.
-    
-    Parameters
-    ----------
-    dt_values : list
-        List of time step sizes tested
-    error_values : list
-        Corresponding error values
-    expected_order : float
-        Expected order of convergence
-    solver_name : str
-        Name of the solver
-    save_path : str or Path, optional
-        Path to save figure
-    show : bool
-        Whether to display the plot
-    figsize : tuple
-        Figure size
-    
-    Returns
-    -------
-    matplotlib.figure.Figure
-    """
+    """Error against dt on log-log axes, the fitted order and a reference line of slope expected_order."""
     set_publication_style()
-    
+
     fig, ax = plt.subplots(figsize=figsize)
-    
+
     dt_array = np.array(dt_values)
     error_array = np.array(error_values)
-    
-    # Plot measured errors
+
     ax.loglog(dt_array, error_array, 'bo-', linewidth=2, markersize=8,
              label=f'Measured (slope = {np.polyfit(np.log(dt_array), np.log(error_array), 1)[0]:.2f})')
-    
-    # Plot reference slope
+
     dt_ref = np.array([min(dt_array), max(dt_array)])
     error_ref = error_array[0] * (dt_ref / dt_array[0]) ** expected_order
     ax.loglog(dt_ref, error_ref, 'r--', linewidth=2,
              label=f'slope {expected_order:g} (expected)')
-    
-    # Calculate observed order
+
     observed_order = np.polyfit(np.log(dt_array), np.log(error_array), 1)[0]
-    
+
     ax.set_xlabel('Time Step Δt', fontweight='bold', fontsize=12)
     ax.set_ylabel('Error', fontweight='bold', fontsize=12)
     ax.set_title(f'Convergence Study: {solver_name}', fontweight='bold', fontsize=14)
     ax.grid(True, alpha=0.3, which='both')
     ax.legend(loc='best', fontsize=11)
-    
-    # Add annotation
+
     # slope of log(error) against log(dt); halving dt should divide the error by 2^order
     if abs(observed_order - expected_order) < 0.2:
         quality = "matches the expected order (within 0.2)"
@@ -781,34 +619,30 @@ def plot_error_convergence(
     else:
         quality = "below the expected order"
         color = '#FFCCCC'
-    
+
     text = (f"Expected order: {expected_order}\n"
             f"Observed order: {observed_order:.2f}\n"
             f"{quality}")
-    
+
     ax.text(0.98, 0.03, text, transform=ax.transAxes,
             fontsize=12, va='bottom', ha='right',
             bbox=dict(boxstyle='round', facecolor=color, alpha=0.8, edgecolor='black'))
-    
+
     fig.tight_layout()
-    
+
     if save_path:
         save_path = Path(save_path)
         save_path.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(save_path, dpi=150, bbox_inches='tight')
         print(f"  Convergence plot saved to: {save_path}")
-    
+
     if show:
         plt.show()
     else:
         plt.close(fig)
-    
+
     return fig
 
-
-# ============================================================================
-# Module exports
-# ============================================================================
 
 __all__ = [
     'generate_comparison_data',

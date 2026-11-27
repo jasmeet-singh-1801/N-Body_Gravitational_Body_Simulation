@@ -4,20 +4,19 @@ from numba import njit
 from nbody_sim import config
 from nbody_sim.config import FORCE_CALCULATOR
 from nbody_sim.integrators import (
-    velocity_verlet_integrator,
-    symplectic_euler_integrator,
     explicit_euler_integrator,
+    symplectic_euler_integrator,
+    velocity_verlet_integrator,
+    wisdom_holman_integrator,
 )
-
-# --------------------------------------------------------
-# Numerical Integrators
-# --------------------------------------------------------
 
 INTEGRATORS = {
     "explicit-euler": {"func": explicit_euler_integrator, "name": "Explicit Euler"},
     "symplectic-euler": {"func": symplectic_euler_integrator, "name": "Symplectic Euler"},
     "velocity-verlet": {"func": velocity_verlet_integrator, "name": "Velocity Verlet"},
+    "wisdom-holman": {"func": wisdom_holman_integrator, "name": "Wisdom-Holman"},
 }
+
 
 @njit(cache=True)
 def _potential_energy(pos, m, G, softening):
@@ -33,8 +32,8 @@ def _potential_energy(pos, m, G, softening):
     return total
 
 
-# Calculate the Hamiltonian of the System
 def total_energy(n_vars, n_mass, time_steps, G=1, softening=0.0):
+    """Total, kinetic and potential energy at each stored time, with the same softening as the forces."""
     n_mass = n_mass.reshape(-1, 1)  # (N, 1)
     kinetic_energy = np.zeros(time_steps)
     potential_energy = np.zeros(time_steps)
@@ -116,9 +115,7 @@ def calculate_jacobian_determinant_in_time(integrator_func, n_bodies, time_steps
 
     return determinants
 
-# --------------------------------------------------------
-# Propagate the system state in time with given integrator
-# --------------------------------------------------------
+
 def propagate_state(
     n_vars: np.ndarray,
     n_mass: np.ndarray,
@@ -144,11 +141,11 @@ def propagate_state(
     integrator = INTEGRATORS.get(integrator_name, None)
     if integrator is None:
         raise ValueError(f"Unknown integrator: {integrator_name}. Valid options are: {list(INTEGRATORS.keys())}")
-    
+
     time_steps = n_vars.shape[3]
 
     print(f"\n  Running {integrator['name']}...")
-    
+
     n_vars_out = integrator['func'](
         n_vars.copy(),
         n_mass,
@@ -161,8 +158,7 @@ def propagate_state(
         frozen_bodies=frozen_bodies,
         save_every=save_every,
     )
-    
-    # Compute energies
+
     h, k, p = total_energy(
         n_vars_out, n_mass, time_steps, G, softening
     )
@@ -194,7 +190,6 @@ def propagate_state(
         except Exception as e:
             print(f"Warning: Jacobian determinant computation failed: {e}")
 
-
     if save_results:
         try:
             from nbody_sim.utils import save_results_npz
@@ -220,7 +215,7 @@ def propagate_state(
             )
         except Exception as e:
             print(f"Warning: failed to save results: {e}")
-    
+
     return {
         'n_vars': n_vars_out,
         'hamiltonian': h,

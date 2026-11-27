@@ -9,7 +9,7 @@ import pytest
 matplotlib.use("Agg")
 
 from nbody_sim import animation, graphing, simulation, utils  # noqa: E402
-from nbody_sim.analytics.three_body import EquilaterTriangleSolution  # noqa: E402
+from nbody_sim.analytics.three_body import EquilateralTriangleSolution  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -17,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 @pytest.fixture
 def run():
     masses = np.array([1.0, 1.0, 1.0])
-    truth = EquilaterTriangleSolution().generate_analytical_trajectory(masses, 1.0, 1.0, 200, 1e-2)
+    truth = EquilateralTriangleSolution().generate_analytical_trajectory(masses, 1.0, 1.0, 200, 1e-2)
     n_vars = np.zeros_like(truth)
     n_vars[..., 0] = truth[..., 0]
     n_vars = simulation.velocity_verlet_integrator(
@@ -99,3 +99,48 @@ def test_visualize_npz_script_respects_no_animate(run, tmp_path):
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "outputs" / "plots" / "smoke_velocity_verlet_vectorized" / "05_conservation_laws.png").exists()
     assert not (tmp_path / "outputs" / "animations").exists()
+
+
+def _star_planet_moon(moon_distance, planet_mass=1e-3, steps=400):
+    # star at rest, planet on a circle at r = 1, moon on a circle around the planet
+    m = np.array([1.0, planet_mass, 1e-6])
+    n_vars = np.zeros((3, 2, 3, steps))
+    n_vars[1, 0, 0, 0] = 1.0
+    n_vars[1, 1, 1, 0] = m[1] * 1.0
+    n_vars[2, 0, 0, 0] = 1.0 + moon_distance
+    n_vars[2, 1, 1, 0] = m[2] * (1.0 + np.sqrt(planet_mass / moon_distance))
+    p, q = utils.to_com_frame(m, n_vars[:, 0, :, 0], n_vars[:, 1, :, 0])
+    n_vars[:, 0, :, 0], n_vars[:, 1, :, 0] = p, q
+    return simulation.velocity_verlet_integrator(n_vars, m, steps, dt=2e-4, show_progress=False,
+                                                 force_calculator="vectorized"), m
+
+
+def test_moon_is_found_inside_hill_radius():
+    # hill radius of the planet (1e-3 / 3)^(1/3) = 0.069
+    out, m = _star_planet_moon(0.02)
+    assert animation.find_satellite(out, m) == (2, 1)
+    view = animation.satellite_view(out, m, ["sun", "planet", "moon"])
+    assert view["label"] == "Moon around Planet"
+    assert np.allclose(np.linalg.norm(view["xy"], axis=0), 0.02, rtol=0.05)
+
+
+def test_no_moon_outside_hill_radius_or_without_hierarchy(run):
+    out, m = _star_planet_moon(0.15)
+    assert animation.find_satellite(out, m) is None
+    assert animation.find_satellite(run["n_vars"], run["n_mass"]) is None  # three equal masses
+
+
+def test_animation_with_moon_panel(tmp_path):
+    out, m = _star_planet_moon(0.02)
+    path = tmp_path / "moon.gif"
+    animation.animate_few_bodies(out[..., ::40], m, 2e-4 * 40, path, satellite=animation.satellite_view(out, m),
+                                 satellite_stride=40)
+    assert path.exists()
+
+
+def test_moon_orbit_figure(run, tmp_path):
+    out, m = _star_planet_moon(0.02)
+    fig = graphing.plot_satellite_orbit(out, m, 2e-4, ["sun", "planet", "moon"], save_path=tmp_path / "m.png", show=False)
+    assert fig is not None and (tmp_path / "m.png").exists()
+    # no moon: no figure
+    assert graphing.plot_satellite_orbit(run["n_vars"], run["n_mass"], run["dt"], show=False) is None

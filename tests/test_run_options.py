@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from nbody_sim import scenarios, simulation
-from nbody_sim.integrators import legacy
-from nbody_sim.integrators.registry import ForceCalculatorRegistry
+from nbody_sim.integrators import functions
+from nbody_sim.integrators.registry import FORCE_CALCULATORS
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -22,7 +22,7 @@ def _run_script(tmp_path, *args):
 
 def test_list_scenarios():
     names = scenarios.list_scenarios()
-    assert {"figure-8", "euler-collinear", "disk-galaxy-sparse", "random"} <= set(names)
+    assert {"figure-8", "euler-collinear", "disk-galaxy-200", "random"} <= set(names)
 
 
 def test_unknown_scenario_raises():
@@ -47,21 +47,21 @@ def test_random_scenario_setup():
 @pytest.mark.parametrize("force", ["loop-based", "numba"])
 def test_propagate_state_uses_chosen_integrator_and_force(integrator, force, monkeypatch):
     calls = []
-    real = ForceCalculatorRegistry._force_calculators[force]
+    real = FORCE_CALCULATORS[force]
 
     def spy(*a, **k):
         calls.append(force)
         return real(*a, **k)
 
-    monkeypatch.setitem(ForceCalculatorRegistry._force_calculators, force, spy)
+    monkeypatch.setitem(FORCE_CALCULATORS, force, spy)
     # verlet with the numba direct sum and few bodies runs the compiled loop instead
-    real_compiled = legacy.verlet_direct
+    real_compiled = functions.verlet_direct
 
     def compiled_spy(*a, **k):
         calls.append("compiled")
         return real_compiled(*a, **k)
 
-    monkeypatch.setattr(legacy, "verlet_direct", compiled_spy)
+    monkeypatch.setattr(functions, "verlet_direct", compiled_spy)
     n_vars, m, args = scenarios.consult_scenario("figure-8")
     n_vars = n_vars[..., :50].copy()
     kw = {"dt": args["dt"], "G": 1.0, "tolerance": args["tolerance"], "save_results": False, "skip_jacobian": True}
@@ -106,10 +106,10 @@ def test_scenario_summaries():
     rows = {r["name"]: r for r in scenarios.scenario_summaries()}
     assert set(rows) == set(scenarios.list_scenarios())
     # same 5 years in two files with different length units
-    assert "5.0 years" in rows["inner_solar_system_20240201"]["notes"]
-    assert "5.0 years" in rows["outer_solar_system_20260301"]["notes"]
+    assert "5.0 years" in rows["inner-planets-2024-02-01"]["notes"]
+    assert "5.0 years" in rows["outer-planets-2026-03-01"]["notes"]
     assert rows["figure-8"]["t_end"] == pytest.approx(6.3259)
-    assert "fixed bodies" in rows["two-fixed-centers"]["notes"]
+    assert "fixed bodies" in rows["two-fixed-centres"]["notes"]
 
 
 def test_script_list_is_grouped(tmp_path):
@@ -121,7 +121,7 @@ def test_script_list_is_grouped(tmp_path):
 def test_check_scenarios_script(tmp_path):
     (tmp_path / "assets").symlink_to(REPO_ROOT / "assets")
     result = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "check_scenarios.py"), "figure-8", "two-fixed-centers"],
+        [sys.executable, str(REPO_ROOT / "scripts" / "check_scenarios.py"), "figure-8", "two-fixed-centres"],
         cwd=tmp_path, capture_output=True, text=True, env={"MPLBACKEND": "Agg", "PATH": ""},
     )
     assert result.returncode == 0, result.stderr

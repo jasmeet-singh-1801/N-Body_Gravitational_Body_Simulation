@@ -39,7 +39,9 @@ encounters are not the physics of interest. P3M does not support it yet.
 ## Features
 
 - Integrators: velocity Verlet (2nd order, symplectic), symplectic Euler
-  (1st order, symplectic) and explicit Euler (1st order, for comparison)
+  (1st order, symplectic), explicit Euler (1st order, for comparison) and
+  Wisdom-Holman (2nd order, symplectic, exact Kepler orbits around a dominant
+  star; for planetary systems, error smaller by about the planet/star mass ratio)
 - Force calculation: Numba direct sum on all cores (default; for few bodies the whole
   time loop is compiled), vectorized NumPy, plain loops, a Barnes-Hut octree
   (O(N log N), opening angle in `config.py`), and P3M
@@ -52,6 +54,8 @@ encounters are not the physics of interest. P3M does not support it yet.
   volume (Jacobian determinant of the flow)
 - Validation against analytic two-body (Kepler) and three-body (Euler,
   Lagrange) solutions
+- Plots and animations add a zoomed panel for a moon around its planet (found
+  automatically: inside the planet's Hill radius), e.g. the Moon around Earth
 
 ## Setup
 
@@ -72,13 +76,13 @@ From the repository root:
 ```bash
 python scripts/run_simulation.py --list      # scenarios, integrators, force calculators
 python scripts/run_simulation.py -s figure-8 -i symplectic-euler
-python scripts/run_simulation.py -s disk-galaxy-sparse -f numba --softening 0.05 --no-jacobian
+python scripts/run_simulation.py -s disk-galaxy-200 -f numba --softening 0.05 --no-jacobian
 ```
 
 | Option | Meaning |
 | --- | --- |
 | `-s`, `--scenario` | scenario name from `assets/`, or `random` |
-| `-i`, `--integrator` | `velocity-verlet`, `symplectic-euler`, `explicit-euler` |
+| `-i`, `--integrator` | `velocity-verlet`, `symplectic-euler`, `explicit-euler`, `wisdom-holman` |
 | `-f`, `--force` | `vectorized`, `loop-based`, `numba`, `barnes-hut`, `p3m` (default: the scenario's choice) |
 | `--dt`, `--steps`, `--softening` | override the scenario's values |
 | `--save-every N` | integrate with `dt` but store only every N-th state (less memory) |
@@ -87,6 +91,10 @@ python scripts/run_simulation.py -s disk-galaxy-sparse -f numba --softening 0.05
 
 Options that are not given fall back to the defaults in
 `src/nbody_sim/config.py`.
+
+Scenario names were changed to one style (e.g. `inner-planets-2024-02-01`,
+`star-3planets-moon`); the old names (`inner_solar_system_20240201`,
+`sun-4planet-1moon`, ...) are still accepted.
 
 Other scripts:
 
@@ -98,6 +106,7 @@ Other scripts:
 | `scripts/benchmark_force_calculators.py` | Time the force calculators for small N |
 | `scripts/scaling_study.py` | Cost against N up to 100000 with fitted slopes, Barnes-Hut accuracy against theta |
 | `scripts/fetch_jpl_scenarios.py` | Download solar system initial conditions from JPL Horizons |
+| `scripts/stability_study.py` | Largest Lyapunov exponent of the solar system against small perturbations (Benettin method, Wisdom-Holman) |
 | `scripts/generate_galaxy_disk.py` | Generate the disk galaxy: exponential disk, Toomre-stable random velocities, centre-of-mass frame |
 
 ## Outputs
@@ -117,6 +126,7 @@ Everything is written to `outputs/`, which is not tracked by git:
 pip install -e ".[test]"
 pytest               # offline tests
 pytest -m network    # tests that download data from JPL Horizons
+ruff check .         # linter, settings in pyproject.toml
 ```
 
 The tests check the integrators against analytic two- and three-body
@@ -144,9 +154,11 @@ tests/
 
 ## Known limitations
 
-- The disk galaxy has only 200 stars, so close passes between single stars
-  slowly heat the disk (two-body relaxation). More stars need a faster force
-  calculation (Barnes-Hut or parallel Numba).
+- In the 200-star disk galaxy, close passes between single stars slowly heat
+  the disk (two-body relaxation); the 5000-star version with Barnes-Hut is
+  much less affected.
+- Wisdom-Holman is accurate for planets around a dominant star, not for a moon
+  around its planet; the stability study uses the Earth-Moon barycentre.
 - The stored trajectory is kept in memory. For long runs with a small `dt`, use
   `save_every` to store only every n-th state.
 - The Jacobian diagnostic is expensive for many bodies or long runs. It can be

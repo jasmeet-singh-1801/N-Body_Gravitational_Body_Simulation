@@ -63,7 +63,7 @@ def test_single_fixed_centre_gives_kepler_period():
 
 
 def test_scenario_file_uses_frozen_bodies():
-    n_vars, m, args = scenarios.consult_scenario("two-fixed-centers")
+    n_vars, m, args = scenarios.consult_scenario("two-fixed-centres")
     assert args["frozen_bodies"] == [0, 1]
     out = velocity_verlet_integrator(n_vars[..., :1000].copy(), m, 1000, show_progress=False,
                                      G=1.0, force_calculator="vectorized", **args)
@@ -72,7 +72,7 @@ def test_scenario_file_uses_frozen_bodies():
 
 
 def test_phase_space_volume_with_frozen_bodies():
-    n_vars, m, args = scenarios.consult_scenario("two-fixed-centers")
+    n_vars, m, args = scenarios.consult_scenario("two-fixed-centres")
     det = calculate_jacobian_determinant_in_time(
         velocity_verlet_integrator, 3, 200, args["dt"], initial_state=n_vars[..., 0], masses=m,
         force_calculator="vectorized", frozen_bodies=[0, 1])

@@ -1,6 +1,6 @@
 {
   "scenarios": {
-    "inner_solar_system_20240201": {
+    "inner-planets-2024-02-01": {
       "number_of_bodies": 6,
       "length_scale": 149597870700.0,
       "mass_scale": 1.98847e+30,
@@ -77,9 +77,10 @@
         ]
       ],
       "integrator_args": {
-        "dt": 0.01720235904013236,
+        "dt": 0.00430058976003309,
         "tolerance": 6.684587122268446e-24,
-        "time_steps": 1825
+        "time_steps": 1825,
+        "save_every": 4
       },
       "body_names": [
         "sun",
@@ -91,7 +92,7 @@
       ],
       "epoch": "2024-02-01"
     },
-    "outer_solar_system_20240201": {
+    "outer-planets-2024-02-01": {
       "number_of_bodies": 5,
       "length_scale": 149597870700.0,
       "mass_scale": 1.98847e+30,
@@ -170,7 +171,7 @@
       ],
       "epoch": "2024-02-01"
     },
-    "complete_solar_system_20240201": {
+    "solar-system-2024-02-01": {
       "number_of_bodies": 10,
       "length_scale": 149597870700.0,
       "mass_scale": 1.98847e+30,
@@ -291,9 +292,10 @@
         ]
       ],
       "integrator_args": {
-        "dt": 0.01720235904013236,
+        "dt": 0.00430058976003309,
         "tolerance": 6.684587122268446e-24,
-        "time_steps": 1825
+        "time_steps": 1825,
+        "save_every": 4
       },
       "body_names": [
         "sun",

@@ -1,12 +1,13 @@
-import time
 import csv
+import time
 from pathlib import Path
-import numpy as np
+
 import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
-from nbody_sim.integrators.force_calculators import p3m, vectorized, loop_based, numba_jit
+import numpy as np
 
-# Config Values
+from nbody_sim.integrators.force_calculators import loop_based, numba_jit, p3m, vectorized
+
 SCALING_N_VALUES  = [3, 5, 10, 20, 50, 100, 200]
 SCALING_REPEATS   = 5
 
@@ -23,11 +24,8 @@ CALCULATORS = {
     "vectorized": vectorized.calculate_forces,
     "loop-based": loop_based.calculate_forces,
     "p3m": p3m.calculate_forces,
+    "numba": numba_jit.calculate_forces,
 }
-if numba_jit.NUMBA_AVAILABLE:
-    CALCULATORS["numba"] = numba_jit.calculate_forces
-else:
-    print("Numba not available, skipping.")
 
 COLORS = {"vectorized": "#4F86C6", "loop-based": "#E8654A", "numba": "#57A55A", "p3m": "#9B6BB5"}
 

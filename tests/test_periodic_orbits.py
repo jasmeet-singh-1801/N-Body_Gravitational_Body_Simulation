@@ -10,13 +10,13 @@ from nbody_sim.simulation import (
     velocity_verlet_integrator,
 )
 
-PERIODIC = ["figure-8", "butterfly-1", "broucke-r-1", "dragonfly"]
+PERIODIC = ["figure-8", "butterfly-1", "broucke-r1", "dragonfly"]
 RAW = json.loads((config.ASSETS_DIR / "initial_scenarios.json").read_text())["scenarios"]
 
 
 @pytest.mark.parametrize("name", PERIODIC + ["skinny-pineapple"])
 def test_zero_total_momentum(name):
-    # broucke-r-1 and dragonfly had sign typos that gave a net momentum
+    # broucke-r1 and dragonfly had sign typos that gave a net momentum
     assert np.abs(np.sum(RAW[name]["initial_momenta"], axis=0)).max() < 1e-9
 
 
@@ -27,7 +27,7 @@ def test_run_is_one_period(name):
     assert t_end == pytest.approx(RAW[name]["period"], rel=1e-9)
 
 
-@pytest.mark.parametrize("name", ["figure-8", "broucke-r-1"])
+@pytest.mark.parametrize("name", ["figure-8", "broucke-r1"])
 def test_orbit_closes_after_one_period(name):
     n_vars, m, a = scenarios.consult_scenario(name)
     out = velocity_verlet_integrator(n_vars, m, n_vars.shape[-1], G=1.0, show_progress=False,
@@ -81,7 +81,7 @@ def _all_scenarios():
 
 @pytest.mark.parametrize("name", sorted(_all_scenarios()))
 def test_every_scenario_has_zero_total_momentum(name):
-    # otherwise the whole system drifts (sun-4planet-1moon2 moved 0.09 per run before the fix)
+    # otherwise the whole system drifts (star-3planets-moon-opposite moved 0.09 per run before the fix)
     sc = _all_scenarios()[name]
     p = np.array(sc["initial_momenta"], float)
     assert np.linalg.norm(p.sum(axis=0)) < 1e-9 * np.abs(p).sum()

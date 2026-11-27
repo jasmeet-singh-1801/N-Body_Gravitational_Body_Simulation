@@ -12,6 +12,6 @@ from nbody_sim.galaxy import generate_galaxy_disk_scenario
 if __name__ == "__main__":
     out_path = ASSETS_DIR / "galaxy_disk_scenario.json"
     data = json.loads(out_path.read_text()) if out_path.exists() else {"scenarios": {}}
-    data["scenarios"]["disk-galaxy-sparse"] = generate_galaxy_disk_scenario()
+    data["scenarios"]["disk-galaxy-200"] = generate_galaxy_disk_scenario()
     out_path.write_text(json.dumps(data, indent=2))
-    print(f"Saved scenario 'disk-galaxy-sparse' to {out_path}")
+    print(f"Saved scenario 'disk-galaxy-200' to {out_path}")

@@ -5,6 +5,9 @@ RECOMMENDED_INTEGRATOR_ARGS = {
     "time_steps": 365 * 5, # simulate 5 years
     "tolerance": 1e-12,
 }
+# with the Moon (27-day orbit) dt = 1 day puts its phase about one orbit behind after 5 years,
+# so those runs take 4 steps per day and store every 4th
+MOON_SUBSTEPS = 4
 
 # Nominal masses (kg)
 PLANET_MASSES = {
@@ -34,20 +37,20 @@ NAME_TO_ID = {
     "neptune": 899,
 }
 
-# Define the 3 scenarios
+
 SCENARIOS = {
-    "inner_solar_system": {
+    "inner-planets": {
         "description": "Inner Solar System: Sun, Mercury, Venus, Earth, Moon, Mars",
         "bodies": ["sun", "mercury", "venus", "earth", "moon", "mars"]
     },
-    "outer_solar_system": {
+    "outer-planets": {
         "description": "Outer Solar System: Sun, Jupiter, Saturn, Uranus, Neptune",
         "bodies": ["sun", "jupiter", "saturn", "uranus", "neptune"]
     },
-    "complete_solar_system": {
+    "solar-system": {
         "description": "Complete Solar System: All planets and Moon",
         "bodies": ["sun", "mercury", "venus", "earth", "moon", "mars", "jupiter", "saturn", "uranus", "neptune"]
     }
 }
 
-__all__ = ["AU", "DAY", "PLANET_MASSES", "NAME_TO_ID", "SCENARIOS", "RECOMMENDED_INTEGRATOR_ARGS"]
+__all__ = ["AU", "DAY", "MOON_SUBSTEPS", "PLANET_MASSES", "NAME_TO_ID", "SCENARIOS", "RECOMMENDED_INTEGRATOR_ARGS"]

@@ -5,6 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "nbody_sim"
 version = "0.1.0"
+description = "Gravitational N-body simulation: symplectic integrators, Barnes-Hut, P3M, Wisdom-Holman"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=2.4.0",
@@ -26,3 +28,12 @@ addopts = "-m 'not network'"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+[tool.ruff]
+line-length = 120
+extend-exclude = ["outputs"]
+
+[tool.ruff.lint]
+# pyflakes, likely bugs, syntax-level pycodestyle errors, import order
+select = ["E4", "E7", "E9", "F", "B", "I"]
+# zip(strict=True) would change behaviour for unequal lengths
+ignore = ["B905"]

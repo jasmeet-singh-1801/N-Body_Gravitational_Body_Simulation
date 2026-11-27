@@ -4,7 +4,7 @@ Run a simulation. Every option defaults to the value in config.py.
 Examples:
     python scripts/run_simulation.py --list
     python scripts/run_simulation.py -s figure-8 -i symplectic-euler
-    python scripts/run_simulation.py -s disk-galaxy-sparse -f numba --softening 0.05 --no-jacobian
+    python scripts/run_simulation.py -s disk-galaxy-200 -f numba --softening 0.05 --no-jacobian
 """
 import argparse
 
@@ -40,6 +40,7 @@ DESCRIPTIONS = {
     "velocity-verlet": "2nd order, symplectic",
     "symplectic-euler": "1st order, symplectic",
     "explicit-euler": "1st order, not symplectic, energy drifts (for comparison)",
+    "wisdom-holman": "2nd order, symplectic, exact Kepler orbits around a dominant star (planetary systems)",
     "vectorized": "direct sum with NumPy, O(N^2)",
     "loop-based": "direct sum with Python loops, slow, for reference",
     "numba": "direct sum compiled with Numba",
@@ -75,6 +76,7 @@ def main():
         print_list()
         return
 
+    args.scenario = scenarios.resolve_name(args.scenario)
     n_vars, n_mass, integrator_args = scenarios.setup_initial_conditions(args.scenario)
     args.force = args.force or scenarios.recommended_force_calculator(args.scenario) or config.FORCE_CALCULATOR
     if args.steps:

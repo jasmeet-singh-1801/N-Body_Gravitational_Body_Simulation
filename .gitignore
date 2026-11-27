@@ -13,3 +13,14 @@ __pycache__/
 *.pyc
 .ipynb_checkpoints/
 P3M_Presentation.ipynb
+
+# LaTeX build files
+docs/report/*.aux
+docs/report/*.fdb_latexmk
+docs/report/*.fls
+docs/report/*.log
+docs/report/*.out
+
+# Python build output
+build/
+dist/

@@ -11,6 +11,7 @@ Writes docs/report/figures/*.pdf|png and docs/report/numbers.tex.
 """
 import importlib.util
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -43,6 +44,9 @@ OUT = Path("docs/report/figures")
 OUT.mkdir(parents=True, exist_ok=True)
 NUMBERS = {}
 OLD = "course-submission"
+OLD_NAMES = {}  # scenario names at that tag (first alias of each name)
+for _old, _new in scenarios.ALIASES.items():
+    OLD_NAMES.setdefault(_new, _old)
 plt.rcParams.update({"font.size": 9, "axes.grid": True, "grid.alpha": 0.3, "savefig.bbox": "tight"})
 
 
@@ -98,7 +102,7 @@ def galaxy():
     nv_old[:, 1, :, 0] = old["initial_momenta"]
     out_old = run(nv_old, m_old, 1001, 0.01)  # course defaults: dt = 0.01, no softening
 
-    nv_new, m_new, a = scenarios.consult_scenario("disk-galaxy-sparse")
+    nv_new, m_new, a = scenarios.consult_scenario("disk-galaxy-200")
     out_new = run(nv_new, m_new, nv_new.shape[-1], a["dt"], softening=a["softening"])
 
     t_old = np.arange(out_old.shape[-1]) * 0.01
@@ -175,20 +179,20 @@ def animations():
         old_anim = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(old_anim)
 
-        names = ["figure-8", "inner_solar_system_20240201", "euler-collinear"]
+        names = ["figure-8", "inner-planets-2024-02-01", "euler-collinear"]
         fig, axes = plt.subplots(2, 3, figsize=(12, 9), gridspec_kw={"height_ratios": [1, 1.15]})
         for col, name in enumerate(names):
             nv, m, a = scenarios.consult_scenario(name)
-            steps = min(nv.shape[-1], 1000)
-            out = run(nv, m, steps, a["dt"])
+            steps, every = min(nv.shape[-1], 1000), a.get("save_every", 1)
+            out = run(nv, m, steps, a["dt"], save_every=every)
             frames = out[..., ::10]
             colors = plt.colormaps["viridis"](np.linspace(0, 1, len(m)))
-            old_anim.animate_n_bodies_trail(frames, m, frames.shape[-1], a["dt"] * 10, colors,
+            old_anim.animate_n_bodies_trail(frames, m, frames.shape[-1], a["dt"] * every * 10, colors,
                                             np.max(frames[:, 0]), 200, tmp / f"old{col}.mp4",
                                             title_text=f"{name.replace('-', ' ').title()} - Orbital Motion")
             plt.close("all")
             h, _, _ = total_energy(out, m, steps)
-            animation.animate_few_bodies(frames, m, a["dt"] * 10, tmp / f"new{col}.mp4",
+            animation.animate_few_bodies(frames, m, a["dt"] * every * 10, tmp / f"new{col}.mp4",
                                          title=animation.pretty_name(name), body_names=scenarios.body_names(name),
                                          hamiltonian=h[::10])
             for row, tag in enumerate(["old", "new"]):
@@ -368,7 +372,7 @@ def fixed_centres():
     nv_old[:, 1, :, 0] = old["initial_momenta"]
     out_old = run(nv_old, m, 1001, 0.01)  # frozen_bodies was ignored
 
-    nv_new, _, a = scenarios.consult_scenario("two-fixed-centers")
+    nv_new, _, a = scenarios.consult_scenario("two-fixed-centres")
     out_new = run(nv_new, m, nv_new.shape[-1], a["dt"], frozen_bodies=a["frozen_bodies"])
 
     fig, axes = plt.subplots(1, 3, figsize=(13, 3.8))
@@ -408,15 +412,16 @@ def fixed_centres():
 # ---------------------------------------------------------------- JPL frame
 def jpl():
     print("jpl")
-    name = "complete_solar_system_20240201"
-    old = git_json("5ffdb9f^", "assets/jpl_data_20240201.json")["scenarios"][name]
+    name = "solar-system-2024-02-01"
+    old = git_json("5ffdb9f^", "assets/jpl_data_20240201.json")["scenarios"]["complete_solar_system_20240201"]
     m = np.array(old["masses"])
     nv_old = np.zeros((len(m), 2, 3, 1))
     nv_old[:, 0, :, 0] = old["initial_positions"]
     nv_old[:, 1, :, 0] = old["initial_momenta"]
     nv_new, _, a = scenarios.consult_scenario(name)
-    steps, dt = nv_new.shape[-1], a["dt"]
-    out_old, out_new = run(nv_old, m, steps, dt), run(nv_new, m, steps, dt)
+    steps, every = nv_new.shape[-1], a.get("save_every", 1)
+    dt = a["dt"] * every  # time between stored states
+    out_old, out_new = (run(nv, m, steps, a["dt"], save_every=every) for nv in (nv_old, nv_new))
 
     def com(out):
         return np.linalg.norm(np.einsum("i,ijt->jt", m, out[:, 0]) / m.sum(), axis=0)
@@ -442,8 +447,8 @@ def periodic():
     old_all = git_json(OLD, "assets/initial_scenarios.json")["scenarios"]
     new_all = json.loads(Path("assets/initial_scenarios.json").read_text())["scenarios"]
     rows = []
-    for name in ["figure-8", "butterfly-1", "broucke-r-1", "dragonfly"]:
-        old, new = old_all[name], new_all[name]
+    for name in ["figure-8", "butterfly-1", "broucke-r1", "dragonfly"]:
+        old, new = old_all[OLD_NAMES.get(name, name)], new_all[name]
         period = new["period"]
         a_old = old.get("integrator_args", {"dt": 0.01, "time_steps": 1000})
         t_old = (a_old["time_steps"] - 1) * a_old["dt"]
@@ -466,7 +471,8 @@ def periodic():
         new_close = np.linalg.norm(x[:, -1] - x[:, 0]) / np.linalg.norm(x[:, 0])
         e_new = rel_energy_error(out, m).max()
         mb_new = out.nbytes / 1e6
-        fmt = lambda v: latex_number(format(v, ".1e"))
+        def fmt(v):
+            return latex_number(format(v, ".1e"))
         mb = f"{mb_old:.2f}" if mb_old < 10 else f"{mb_old:.0f}"
         rows.append(f"{name} & {t_old:.3g} & {mb} & {fmt(p_old) if p_old > 1e-9 else '0'} & {fmt(old_close)}"
                     f" & {period} & {fmt(new_close)} & {fmt(e_new)} & {mb_new:.2f} \\\\")
@@ -548,13 +554,13 @@ def barnes_hut():
 def big_galaxy():
     print("big galaxy")
     runs = {}
-    for name, force in [("disk-galaxy-sparse", "vectorized"), ("disk-galaxy", "barnes-hut")]:
+    for name, force in [("disk-galaxy-200", "vectorized"), ("disk-galaxy-5000", "barnes-hut")]:
         nv, m, a = scenarios.consult_scenario(name)
         t0 = time.perf_counter()
         out = velocity_verlet_integrator(nv.copy(), m, nv.shape[-1], G=1.0, show_progress=False,
                                          force_calculator=force, **a)
         runs[name] = (out, m, a, time.perf_counter() - t0)
-    out, m, a, seconds = runs["disk-galaxy"]
+    out, m, a, seconds = runs["disk-galaxy-5000"]
     dt_frame = a["dt"] * a.get("save_every", 1)
 
     fig, axes = plt.subplots(1, 4, figsize=(12, 3.4))
@@ -574,7 +580,7 @@ def big_galaxy():
     plt.close(fig)
 
     fig, axes = plt.subplots(1, 3, figsize=(12, 3.3))
-    for name, label in [("disk-galaxy-sparse", "200 stars, direct sum"), ("disk-galaxy", "5000 stars, Barnes-Hut")]:
+    for name, label in [("disk-galaxy-200", "200 stars, direct sum"), ("disk-galaxy-5000", "5000 stars, Barnes-Hut")]:
         o, mm, aa, _ = runs[name]
         dtf = aa["dt"] * aa.get("save_every", 1)
         t = np.arange(o.shape[-1]) * dtf
@@ -590,7 +596,7 @@ def big_galaxy():
     fig.savefig(OUT / "big_galaxy_diagnostics.pdf")
     plt.close(fig)
 
-    o_s = runs["disk-galaxy-sparse"][0]
+    o_s = runs["disk-galaxy-200"][0]
     num("bigSeconds", seconds / 60, ".1f")
     num("bigE", rel_energy_error(out, m, a["softening"]).max(), ".1e")
     num("bigZstart", out[1:, 0, 2, 0].std(), ".3f")
@@ -710,6 +716,7 @@ def parallel():
         return min(out), max(out)
 
     rows = []
+    gains = {}
     for label, old, new, n, reps, kw in [("direct sum", direct_old, direct_new, 1000, 5, {}),
                                          ("direct sum", direct_old, direct_new, 10000, 2, {}),
                                          ("Barnes--Hut", bh_old, bh_new, 10000, 5, {"softening": 0.05}),
@@ -722,7 +729,11 @@ def parallel():
         t_all = timings(new.calculate_forces, pos, m, reps, **kw)[0]
         rows.append(f"{label} & {n} & {t_old * 1e3:.0f} & {t_one * 1e3:.0f} & {t_all * 1e3:.0f} & "
                     f"{t_old / t_all:.0f}$\\times$ \\\\")
+        gains[(label, n)] = t_old / t_all
     NUMBERS["speedTable"] = "\n".join(rows)
+    num("directGain", gains[("direct sum", 10000)], ".0f")
+    num("bhGainSmall", gains[("Barnes--Hut", 10000)], ".0f")
+    num("bhGainLarge", gains[("Barnes--Hut", 100000)], ".0f")
 
     # thread scaling, fastest and slowest of the repeats
     threads = [1, 2, 4, 8]
@@ -739,6 +750,8 @@ def parallel():
     num("scaleDirect", scaling["direct sum, N = 10^4"][0][0] / scaling["direct sum, N = 10^4"][-1][0], ".1f")
     num("scaleBH", scaling["Barnes-Hut, N = 10^5"][0][0] / scaling["Barnes-Hut, N = 10^5"][-1][0], ".1f")
     num("scaleSpread", max(r[1] / r[0] for res in scaling.values() for r in res), ".1f")
+    num("scaleFourDirect", scaling["direct sum, N = 10^4"][0][0] / scaling["direct sum, N = 10^4"][2][0], ".1f")
+    num("scaleFourBH", scaling["Barnes-Hut, N = 10^5"][0][0] / scaling["Barnes-Hut, N = 10^5"][2][0], ".1f")
 
     # time per tree interaction, before (unsorted) and after sorting, one thread
     ns_list, per_old, per_new, inter = [1000, 10000, 100000], [], [], []
@@ -884,7 +897,7 @@ def profile():
     # 1) share of the force in one integrator step (Python loop)
     rows = []
     for name, force, steps in [("dragonfly", "vectorized", 20000), ("dragonfly", "numba", 20000),
-                               ("disk-galaxy-sparse", "numba", 500), ("disk-galaxy", "barnes-hut", 40)]:
+                               ("disk-galaxy-200", "numba", 500), ("disk-galaxy-5000", "barnes-hut", 40)]:
         nv, m, a = scenarios.consult_scenario(name)
         kernel = get_force_calculator(force)
         spent = [0.0]
@@ -972,7 +985,7 @@ def profile():
 
     # 4) whole runs: where the time goes
     rows = []
-    for name in ["figure-8", "disk-galaxy-sparse"]:
+    for name in ["figure-8", "disk-galaxy-200"]:
         nv, m, a = scenarios.consult_scenario(name)
         steps = nv.shape[-1]
         dtf = a["dt"] * a.get("save_every", 1)
@@ -1020,7 +1033,7 @@ def verlet_speed():
             self._cache = None  # forget a(t+1): two force evaluations per step as before
             super().step(*args, **kw)
 
-    nv, m, a = scenarios.consult_scenario("disk-galaxy-sparse")
+    nv, m, a = scenarios.consult_scenario("disk-galaxy-200")
     res = {}
     for label, cls in [("old", OldVerlet), ("new", VelocityVerlet)]:
         x = np.zeros(nv.shape[:3] + (1000,))
@@ -1036,19 +1049,38 @@ PARTS = [galaxy, animations, softening, jacobian, kepler, convergence, fixed_cen
          barnes_hut, big_galaxy, validation, parallel, p3m_fix, bh_momentum, profile]
 
 if __name__ == "__main__":
+    import resource
     import sys
-    chosen = sys.argv[1:] or [p.__name__ for p in PARTS]
-    cache = Path("outputs/report_numbers.json")  # lets single parts be rerun
+
+    if len(sys.argv) == 1:
+        # every part in its own process, so the memory of one part (large galaxy, p3m grids) is
+        # freed before the next; all in one process ran out of memory on an 8 GB laptop
+        for part in PARTS:
+            subprocess.run([sys.executable, __file__, part.__name__], check=True,
+                           env={**os.environ, "MAKE_FIGURES_ALL": "1"})
+        sys.exit(0)
+
+    chosen = sys.argv[1:]
+    timing_parts = {"parallel", "profile", "verlet_speed", "barnes_hut", "p3m_fix", "big_galaxy"}
+    load = os.getloadavg()[0]
+    if timing_parts & set(chosen) and load > 1.5:
+        print(f"  warning: load average {load:.1f} before timing; other programs are running and the measured "
+              "speeds will be lower and noisier. Rerun these parts when the computer is idle.")
+    cache = Path("outputs/report_numbers.json")  # numbers of all parts, shared between the processes
     if cache.exists():
         NUMBERS.update(json.loads(cache.read_text()))
     for part in PARTS:
         if part.__name__ in chosen:
             part()
-    cache.parent.mkdir(exist_ok=True)
-    cache.write_text(json.dumps(NUMBERS))
+            cache.parent.mkdir(exist_ok=True)
+            cache.write_text(json.dumps(NUMBERS))
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2
+    print(f"  {' '.join(chosen)}: peak memory {peak:.1f} GB")
     tables = ["fcOldTable", "periodicTable", "validationTable", "speedTable", "stepTable", "profileTable"]
     if any(k not in NUMBERS for k in tables + ["speedSame"]):
-        sys.exit("numbers.tex not written: some parts have never run, run the script without arguments once")
+        if not os.environ.get("MAKE_FIGURES_ALL"):
+            print("  numbers.tex not written yet: some parts have never run (run the script without arguments once)")
+        sys.exit(0)
     lines = [f"\\newcommand{{\\{k}}}{{{v}}}" for k, v in NUMBERS.items() if k not in tables]
     lines += ["\\newcommand{\\" + k + "}{" + NUMBERS[k] + "}" for k in tables]
     Path("docs/report/numbers.tex").write_text("% generated by make_figures.py\n" + "\n".join(lines) + "\n")

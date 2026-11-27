@@ -8,9 +8,6 @@ Plain scalars instead of small arrays per pair: no memory allocation inside the 
 import numpy as np
 from numba import njit, prange
 
-NUMBA_AVAILABLE = True  # numba is a required dependency; kept for scripts that check it
-
-
 PARALLEL_MIN_BODIES = 500  # below this, starting threads costs more than they save
 
 

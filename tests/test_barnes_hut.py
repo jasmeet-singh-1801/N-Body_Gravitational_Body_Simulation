@@ -81,7 +81,7 @@ def test_listed_as_force_calculator():
 
 
 def test_galaxy_run_with_barnes_hut():
-    n_vars, m, a = scenarios.consult_scenario("disk-galaxy-sparse")
+    n_vars, m, a = scenarios.consult_scenario("disk-galaxy-200")
     steps = 300
     out_bh = velocity_verlet_integrator(n_vars[..., :steps].copy(), m, steps, G=1.0, show_progress=False,
                                         force_calculator="barnes-hut", **{**a, "save_every": 1})

@@ -62,7 +62,7 @@ def test_rotation_is_mostly_circular(galaxy):
 
 
 def test_scenario_file_is_loadable_and_has_run_settings():
-    n_vars, m, args = scenarios.consult_scenario("disk-galaxy-sparse")
+    n_vars, m, args = scenarios.consult_scenario("disk-galaxy-200")
     assert n_vars.shape[0] == len(m) == 201
     assert args["softening"] > 0 and args["dt"] <= 2e-3
 
