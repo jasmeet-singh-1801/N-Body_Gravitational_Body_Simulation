@@ -117,3 +117,27 @@ def test_single_planet_is_regular_with_tangent_vector():
     lam, _ = stability.lyapunov_variational(m2, s2, dev, 40, steps, dt)
     log_sum = lam * np.arange(1, 41) * steps * dt
     assert log_sum[-1] - log_sum[9] < 2.5  # ln(4) = 1.4 for regular growth
+
+
+def test_resumed_run_is_identical(tmp_path):
+    # interrupt after the first checkpoint, continue from it: bit for bit the same as one uninterrupted run
+    m, s = _two_planets(1.8)
+    dev = np.zeros_like(s)
+    dev[1:, 0] = 1e-9
+    args = (m, s, dev, 6, 50, 0.01)
+    lam_full, refs_full = stability.lyapunov_variational(*args)
+    ck = tmp_path / "run.npz"
+
+    class Stop(Exception):
+        pass
+
+    def stop(done, lam):
+        raise Stop
+
+    with pytest.raises(Stop):
+        stability.lyapunov_variational(*args, checkpoint=str(ck), checkpoint_every=2, progress=stop)
+    assert ck.exists()
+    lam, refs = stability.lyapunov_variational(*args, checkpoint=str(ck), checkpoint_every=2)
+    assert np.array_equal(lam, lam_full) and np.array_equal(refs, refs_full)
+    with pytest.raises(ValueError, match="other parameters"):
+        stability.lyapunov_variational(m, s, dev, 7, 50, 0.01, checkpoint=str(ck))

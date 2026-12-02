@@ -23,7 +23,7 @@ def main():
     )
     parser.add_argument("--epoch", type=str, default="2024-02-01", help="Epoch for retrieving data as: 'YYYY-MM-DD'")
     parser.add_argument("--out", default=str(ASSETS_DIR / 'jpl_data_{epoch}.json'), help='Output file (default: assets/jpl_data_{epoch}.json)')
-    parser.add_argument("--scenario", choices=["inner-planets", "outer-planets", "solar-system", "all"], default="all", help="Fetch data only for a specific scenario (default: all)")
+    parser.add_argument("--scenario", choices=["inner-planets", "outer-planets", "solar-system", "solar-system-moons", "all"], default="all", help="Fetch data only for a specific scenario (default: all)")
     args = parser.parse_args()
 
     output_path = Path(args.out.format(epoch=args.epoch.replace("-", "")))

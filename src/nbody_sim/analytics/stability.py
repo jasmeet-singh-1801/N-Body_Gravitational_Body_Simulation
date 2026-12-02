@@ -118,45 +118,73 @@ def lyapunov_benettin(masses, state, deviation, n_intervals, steps_per_interval,
     return lam, refs
 
 
-def lyapunov_variational(masses, state, deviation, n_intervals, steps_per_interval, dt, tolerance=1e-12):
+def lyapunov_variational(masses, state, deviation, n_intervals, steps_per_interval, dt, tolerance=1e-12,
+                         checkpoint=None, checkpoint_every=1000, progress=None, gr=0.0):
     """
     Largest Lyapunov exponent from the tangent vector of the Wisdom-Holman map (Benettin renormalisation,
-    but no second orbit). The integration runs on complex states x + i h dx, so the imaginary part
-    follows the linearised flow (complex-step differentiation). Two nearby orbits (lyapunov_benettin)
-    fail for fast planets like Mercury: their round-off differences in the semi-major axis add up like a
-    random walk and the orbital shear stretches them, which looks like exponential growth even for a
-    single planet. The tangent vector has round-off only relative to itself.
+    but no second orbit): the linearised map is applied to the tangent vector alongside the orbit
+    (wisdom_holman._advance_tangent), which is renormalised after every interval. Two nearby orbits
+    (lyapunov_benettin) fail for fast planets like Mercury: their round-off differences in the semi-major
+    axis add up like a random walk and the orbital shear stretches them, which looks like exponential
+    growth even for a single planet. The tangent vector has round-off only relative to itself.
     Distance: heliocentric positions and velocities of the planets. Same returns as lyapunov_benettin.
+    checkpoint: file for the full state every checkpoint_every intervals; if it exists (same run parameters)
+    the run continues from it, with the same result as without the interruption.
+    progress(intervals_done, lam): called after every checkpoint.
+    gr: relativistic term of wisdom_holman (3 (G m_sun)^2 / c^2 in model units, 0 = Newtonian).
     """
-    from nbody_sim.integrators.wisdom_holman import _advance as wh_advance
-    from nbody_sim.integrators.wisdom_holman import from_democratic, to_democratic
+    import os
+
+    from nbody_sim.integrators.wisdom_holman import _advance_tangent, from_democratic, to_democratic
 
     m = np.asarray(masses, dtype=float).ravel()
     c = int(np.argmax(m))
-    others = np.delete(m, c)
+    others = np.ascontiguousarray(np.delete(m, c))
     x_cm, v_cm = m @ state[:, 0] / m.sum(), state[:, 1].sum(0) / m.sum()
-    Q, P = to_democratic(state[:, 0], state[:, 1], m, c)
-    dQ, dP = to_democratic(deviation[:, 0], deviation[:, 1], m, c)
+    Q, P, dQ, dP = (np.ascontiguousarray(a) for a in (*to_democratic(state[:, 0], state[:, 1], m, c),
+                                                       *to_democratic(deviation[:, 0], deviation[:, 1], m, c)))
 
     def norm(dq, dp):
         dv = dp / others[:, None]
         return np.sqrt(np.sum(dq * dq) + np.sum(dv * dv))
 
-    h = 1e-100 / norm(dQ, dP)  # tiny, so terms of order h^2 vanish next to the real part
-    Qc = np.ascontiguousarray(Q + 1j * h * dQ)
-    Pc = np.ascontiguousarray(P + 1j * h * dP)
+    d0 = norm(dQ, dP)
+    dQ /= d0
+    dP /= d0
     lam = np.empty(n_intervals)
     refs = np.empty((n_intervals + 1,) + state.shape)
     refs[0] = state
     log_sum = 0.0
-    for k in range(n_intervals):
-        wh_advance(Qc, Pc, others, m[c], 1.0, float(tolerance), float(dt), steps_per_interval)
-        growth = norm(Qc.imag, Pc.imag) / 1e-100
+    start = 0
+    params = np.array([n_intervals, steps_per_interval, dt, tolerance, *m, *state.ravel(), *deviation.ravel()]
+                      + ([gr] if gr else []))  # Newtonian runs keep the parameters of their old checkpoints
+    if checkpoint is not None and os.path.exists(checkpoint):
+        with np.load(checkpoint) as ck:
+            if ck["params"].shape != params.shape or not np.array_equal(ck["params"], params):
+                raise ValueError(f"{checkpoint} belongs to a run with other parameters")
+            Q, P, dQ, dP = (np.ascontiguousarray(ck[k]) for k in ("Q", "P", "dQ", "dP"))
+            log_sum, start = float(ck["log_sum"]), int(ck["done"])
+            lam[:start], refs[:start + 1] = ck["lam"], ck["refs"]
+
+    def save(done):
+        tmp = f"{checkpoint}.tmp.npz"
+        np.savez(tmp, params=params, Q=Q, P=P, dQ=dQ, dP=dP, log_sum=log_sum, done=done,
+                 lam=lam[:done], refs=refs[:done + 1])
+        os.replace(tmp, checkpoint)  # a crash during the write leaves the previous checkpoint intact
+
+    for k in range(start, n_intervals):
+        _advance_tangent(Q, P, dQ, dP, others, m[c], 1.0, float(tolerance), float(dt), steps_per_interval, float(gr))
+        growth = norm(dQ, dP)
         log_sum += np.log(growth)
-        Qc.imag /= growth
-        Pc.imag /= growth
+        dQ /= growth
+        dP /= growth
         lam[k] = log_sum / ((k + 1) * steps_per_interval * dt)
         t = (k + 1) * steps_per_interval * dt
-        q, p = from_democratic(Qc.real, Pc.real, m, c, x_cm + v_cm * t, v_cm)
+        q, p = from_democratic(Q, P, m, c, x_cm + v_cm * t, v_cm)
         refs[k + 1, :, 0], refs[k + 1, :, 1] = q, p
+        if (k + 1) % checkpoint_every == 0 and k + 1 < n_intervals:
+            if checkpoint is not None:
+                save(k + 1)
+            if progress is not None:
+                progress(k + 1, lam[k])
     return lam, refs

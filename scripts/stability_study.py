@@ -17,11 +17,13 @@ eccentricities of the reference run are stored too.
 Integrator: Wisdom-Holman with dt = 4 days (Mercury's perihelion precession converges to about 525
 arcsec per century; velocity Verlet with dt = 1 day gave a false precession 1000 times larger, which
 drove Mars' eccentricity to 0.45 within 1 Myr).
-Model limits: Newtonian point masses (no general relativity), Earth and Moon as one body.
+Model limits: point masses, Earth and Moon as one body. General relativity of the Sun only with --gr
+(potential -3 (G M_sun)^2 / (c^2 r^2), adds Mercury's 43 arcsec per century).
 
 Usage:
     python scripts/stability_study.py --years 1e6 --copies 4
     python scripts/stability_study.py --years 5e7 --copies 4 --no-show
+    python scripts/stability_study.py --years 5e7 --copies 4 --gr --no-show
 """
 import argparse
 import json
@@ -34,7 +36,8 @@ import numpy as np
 
 from nbody_sim import scenarios
 from nbody_sim.analytics import stability
-from nbody_sim.config import DAY, GRAVITATIONAL_CONSTANT
+from nbody_sim.config import DAY, GRAVITATIONAL_CONSTANT, SPEED_OF_LIGHT
+from nbody_sim.integrators.wisdom_holman import relativity
 from nbody_sim.simulation import total_energy
 
 OUT = Path("outputs/stability")
@@ -50,20 +53,30 @@ def setup(scenario):
         if sc:
             raw = sc
     unit_years = np.sqrt(raw["length_scale"] ** 3 / (GRAVITATIONAL_CONSTANT * raw["mass_scale"])) / DAY / 365.25
+    light_speed = SPEED_OF_LIGHT * unit_years * 365.25 * DAY / raw["length_scale"]   # in model units
     state = n_vars[..., 0].copy()
     if "earth" in names and "moon" in names:
         e, mo = names.index("earth"), names.index("moon")
         m, state = stability.merge_bodies(m, state, e, mo)
         names = [n for n in names if n != "moon"]
         names[min(e, mo)] = "earth-moon"
-    return m, state, names, args, unit_years
+    return m, state, names, args, unit_years, light_speed
 
 
 def run_one(job):
-    m, state, deviation, n_intervals, steps, dt, tolerance, integrator = job
-    if integrator == "wisdom-holman":
-        return stability.lyapunov_variational(m, state, deviation, n_intervals, steps, dt, tolerance)
-    return stability.lyapunov_benettin(m, state, deviation, n_intervals, steps, dt, tolerance, integrator)
+    m, state, deviation, n_intervals, steps, dt, tolerance, integrator, copy, checkpoint, unit_years, gr = job
+    if integrator != "wisdom-holman":
+        if gr:
+            raise ValueError("--gr needs wisdom-holman")
+        return stability.lyapunov_benettin(m, state, deviation, n_intervals, steps, dt, tolerance, integrator)
+
+    def progress(done, lam):
+        print(f"  copy {copy}: {done * steps * dt * unit_years / 1e6:.0f} Myr, lambda {lam / unit_years * 1e6:.3g} per Myr",
+              flush=True)
+
+    # checkpoint every 1000 intervals (1 Myr by default): a stopped run continues where it was
+    return stability.lyapunov_variational(m, state, deviation, n_intervals, steps, dt, tolerance,
+                                          checkpoint=str(checkpoint), progress=progress, gr=gr)
 
 
 def main():
@@ -77,10 +90,12 @@ def main():
     parser.add_argument("--integrator", default="wisdom-holman", choices=["wisdom-holman", "velocity-verlet"])
     parser.add_argument("--dt-days", type=float, default=4.0, help="time step in days (verlet needs about 0.01)")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--gr", action="store_true", help="add general relativity of the Sun (wisdom-holman only)")
     parser.add_argument("--no-show", action="store_true")
     opts = parser.parse_args()
 
-    m, state, names, args, unit_years = setup(opts.scenario)
+    m, state, names, args, unit_years, light_speed = setup(opts.scenario)
+    gr = relativity(1.0, m[int(np.argmax(m))], light_speed) if opts.gr else 0.0
     dt = opts.dt_days / (unit_years * 365.25)
     steps = max(1, round(opts.interval / unit_years / dt))
     n_intervals = max(1, round(opts.years / (steps * dt * unit_years)))
@@ -90,32 +105,41 @@ def main():
     deviations = [stability.perturb(m, state, opts.delta, rng) - state for _ in range(opts.copies)]
     print(f"{len(names)} bodies ({', '.join(names)}), {t_years[-1]:.3g} years, dt = {dt * unit_years * 365.25:.2f} days,"
           f" {opts.copies} copies moved by {opts.delta:g} AU, renormalised every {opts.interval:g} years,"
-          f" {opts.workers} processes")
+          f" {opts.workers} processes" + (", with general relativity" if gr else ""))
+    run_dir = OUT / f"{opts.scenario}_{t_years[-1]:.0e}y_{opts.copies}copies_dt{opts.dt_days:g}d_{opts.integrator}{'_gr' if gr else ''}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    checkpoints = [run_dir / f"copy{k}.checkpoint.npz" for k in range(opts.copies)]
+    if any(c.exists() for c in checkpoints):
+        print(f"continuing from the checkpoints in {run_dir}")
     t0 = time.perf_counter()
     with ProcessPoolExecutor(max_workers=opts.workers) as pool:
-        results = list(pool.map(run_one, [(m, state, d, n_intervals, steps, dt, args["tolerance"], opts.integrator)
-                                          for d in deviations]))
+        results = list(pool.map(run_one, [(m, state, d, n_intervals, steps, dt, args["tolerance"], opts.integrator,
+                                           k, checkpoints[k], unit_years, gr) for k, d in enumerate(deviations)]))
     print(f"runs done in {time.perf_counter() - t0:.0f} s")
 
     lam = np.array([r[0] for r in results]) / unit_years        # per year, (copies, intervals)
     ref = np.moveaxis(results[0][1], 0, -1)                     # (N, 2, 3, intervals + 1)
     a, e = stability.heliocentric_elements(ref, m)
     h, _, _ = total_energy(ref, m, ref.shape[-1])
+    sun = int(np.argmax(m))
+    if gr:  # the relativistic potential belongs to the conserved energy
+        r2 = np.sum((np.delete(ref[:, 0], sun, 0) - ref[sun, 0]) ** 2, axis=1)
+        h = h - gr * np.sum(np.delete(m, sun)[:, None] / r2, axis=0)
     energy_error = float(np.abs(h - h[0]).max() / abs(h[0]))
 
     half = n_intervals // 2 - 1
     summary = {"years": float(t_years[-1]), "copies": opts.copies, "delta_au": opts.delta,
-               "interval_years": opts.interval, "bodies": names, "max_energy_error": energy_error,
+               "interval_years": opts.interval, "relativity": bool(gr), "dt_days": opts.dt_days, "bodies": names, "max_energy_error": energy_error,
                "lambda_per_myr": (lam[:, -1] * 1e6).tolist(),
                "lambda_ratio_end_to_half": (lam[:, -1] / lam[:, half]).tolist(),
                "planets": {n: {"a_range_au": [float(a[i].min()), float(a[i].max())],
                                "e_range": [float(e[i].min()), float(e[i].max())]}
                            for i, n in enumerate(names[1:], start=1)}}
-    run_dir = OUT / f"{opts.scenario}_{t_years[-1]:.0e}y_{opts.copies}copies"
-    run_dir.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(run_dir / "runs.npz", t_years=t_years, masses=m, names=np.array(names),
                         lam_per_year=lam, reference=ref, a=a, e=e)
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2))
+    for c in checkpoints:  # the results are saved, the checkpoints are no longer needed
+        c.unlink(missing_ok=True)
 
     print(f"max relative energy error {energy_error:.1e}")
     for k in range(opts.copies):

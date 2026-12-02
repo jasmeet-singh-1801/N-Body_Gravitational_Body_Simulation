@@ -60,4 +60,5 @@ PLOT_DIR = Path(OUTPUT_DIR) / "plots"
 # SI constants
 AU = 1.495978707e11  # meters
 DAY = 86400.0        # seconds
+SPEED_OF_LIGHT = 299792458.0  # m/s
 GRAVITATIONAL_CONSTANT = 6.67430e-11  # m^3 kg^-1 s^-2

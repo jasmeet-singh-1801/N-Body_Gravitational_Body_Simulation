@@ -42,10 +42,17 @@ def body_colors(n_mass):
 
 
 def body_sizes(n_mass, smallest=25.0, largest=260.0):
-    """Marker area grows with log mass."""
-    logm = np.log10(n_mass.ravel())
-    if np.ptp(logm) < 1e-12:
-        return np.full(logm.shape, 70.0)
+    """
+    Marker area. Masses within a factor 1000: as for equal density, radius ~ m^(1/3) (area ~ m^(2/3)), so a
+    body of half the mass is drawn with 0.79 times the radius. Wider ranges (a star with planets) would make
+    the light bodies invisible, so there the area grows with log mass instead.
+    """
+    m = np.asarray(n_mass, dtype=float).ravel()
+    if m.max() / m.min() < 1 + 1e-12:
+        return np.full(m.shape, 70.0)  # equal masses
+    if m.max() / m.min() <= 1e3:
+        return np.maximum(smallest, largest * (m / m.max()) ** (2 / 3))
+    logm = np.log10(m)
     return smallest + (largest - smallest) * (logm - logm.min()) / np.ptp(logm)
 
 

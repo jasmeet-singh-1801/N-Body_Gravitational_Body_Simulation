@@ -3,6 +3,20 @@
 Numerical simulation of the gravitational N-body problem in Python, with
 symplectic integrators, real solar system initial data from JPL Horizons, a
 Barnes-Hut tree code and a P3M solver for larger N, and plots and animations of the results.
+A report (`docs/report/report.pdf`) compares the results with exact solutions and known physics, and a
+study measures how stable the solar system is over 50 million years.
+
+## Results
+
+- Velocity Verlet converges with order 2 against the exact Kepler orbit, and the Euler and Lagrange
+  three-body solutions break up as their stability theory predicts.
+- Wisdom-Holman gives Mercury's Newtonian perihelion precession as 525 arcsec per century, the same
+  at a 4-day and a 2-day step; with general relativity it becomes 568 (theory adds 43).
+- The periods of Europa, Ganymede, Callisto, Rhea and Titan in the moons scenario agree with the
+  observed ones to 0.1%.
+- Solar system over 50 million years (Wisdom-Holman, 4-day step): the orbits stay bounded, Mercury's
+  eccentricity reaches 0.26 and the energy error stays below 6e-8. The Lyapunov time is not settled yet:
+  runs with general relativity and a 2-day step are next.
 
 ## Origin
 
@@ -30,6 +44,11 @@ Distances below `tolerance` are clamped to `tolerance` when forces are
 computed. This only prevents division by zero; it is not gravitational
 softening.
 
+With `light_speed` set, Wisdom-Holman adds the general-relativistic potential of the
+central body, $-3 (G M)^2 / (c^2 r^2)$ per unit mass (Nobili & Roxburgh 1986). It
+depends on positions only, so the method stays symplectic, and averaged over an
+orbit it gives the relativistic perihelion advance $6 \pi G M / (c^2 a (1 - e^2))$.
+
 Optional Plummer softening $\varepsilon$ replaces $r$ by $\sqrt{r^2 + \varepsilon^2}$
 in both the forces and the potential energy, so the softened energy is still
 conserved. Set it with `"softening"` in a scenario's `integrator_args`
@@ -41,19 +60,23 @@ encounters are not the physics of interest. P3M does not support it yet.
 - Integrators: velocity Verlet (2nd order, symplectic), symplectic Euler
   (1st order, symplectic), explicit Euler (1st order, for comparison) and
   Wisdom-Holman (2nd order, symplectic, exact Kepler orbits around a dominant
-  star; for planetary systems, error smaller by about the planet/star mass ratio)
+  star; for planetary systems, error smaller by about the planet/star mass ratio;
+  optional general relativity of the star)
 - Force calculation: Numba direct sum on all cores (default; for few bodies the whole
   time loop is compiled), vectorized NumPy, plain loops, a Barnes-Hut octree
   (O(N log N), opening angle in `config.py`), and P3M
   (particle-mesh with FFT plus a short-range correction)
 - Scenarios in `assets/`: two-body orbits, figure-8 and other periodic
   three-body orbits, Euler and Lagrange solutions, small planetary systems,
-  solar system snapshots from JPL Horizons, and disk galaxies with 200 stars
+  solar system snapshots from JPL Horizons (also with the Moon and 17 moons of
+  Jupiter and Saturn), and disk galaxies with 200 stars
   and 5000 stars (the large one uses Barnes-Hut)
 - Diagnostics: total energy, kinetic and potential energy, and the phase-space
   volume (Jacobian determinant of the flow)
 - Validation against analytic two-body (Kepler) and three-body (Euler,
   Lagrange) solutions
+- Largest Lyapunov exponent from the tangent map of Wisdom-Holman, checked
+  against complex-step derivatives; long runs continue from checkpoints
 - Plots and animations add a zoomed panel for a moon around its planet (found
   automatically: inside the planet's Hill radius), e.g. the Moon around Earth
 
@@ -106,7 +129,8 @@ Other scripts:
 | `scripts/benchmark_force_calculators.py` | Time the force calculators for small N |
 | `scripts/scaling_study.py` | Cost against N up to 100000 with fitted slopes, Barnes-Hut accuracy against theta |
 | `scripts/fetch_jpl_scenarios.py` | Download solar system initial conditions from JPL Horizons |
-| `scripts/stability_study.py` | Largest Lyapunov exponent of the solar system against small perturbations (Benettin method, Wisdom-Holman) |
+| `scripts/stability_study.py` | Largest Lyapunov exponent of the solar system against small perturbations (Benettin method, Wisdom-Holman; `--gr` for general relativity) |
+| `scripts/export_web.py` | Export runs, report numbers and figures to the portfolio site |
 | `scripts/generate_galaxy_disk.py` | Generate the disk galaxy: exponential disk, Toomre-stable random velocities, centre-of-mass frame |
 
 ## Outputs
@@ -119,6 +143,25 @@ Everything is written to `outputs/`, which is not tracked by git:
   phase space and conservation plots
 - `outputs/animations/anim_<run name>.mp4`
 - `outputs/validation/run_<timestamp>/` from `run_validation.py`
+
+Long stability runs take hours (50 million years with an 8-day step took 3.6 hours on 4 cores; the time grows with 1 / step):
+
+```bash
+nohup python scripts/stability_study.py --years 5e7 --copies 4 --dt-days 4 --gr --no-show > outputs/stability/gr_dt4.log 2>&1 &
+```
+
+Run the same command again to continue a stopped run from its last checkpoint.
+
+## Report
+
+```bash
+python docs/report/make_figures.py                       # figures and numbers.tex
+MAKE_FIGURES_DARK=1 python docs/report/make_figures.py   # dark versions for the website
+cd docs/report && latexmk -pdf report.tex
+```
+
+The report's numbers are never typed by hand: `make_figures.py` writes them to `numbers.tex` and
+`outputs/report_numbers.json`, and the website reads the same file.
 
 ## Tests
 
@@ -150,6 +193,7 @@ src/nbody_sim/
     graphing.py          plots
     animation.py         3D animation
 tests/
+docs/report/             report, figures and the script that makes them
 ```
 
 ## Known limitations
@@ -159,6 +203,9 @@ tests/
   much less affected.
 - Wisdom-Holman is accurate for planets around a dominant star, not for a moon
   around its planet; the stability study uses the Earth-Moon barycentre.
+- Planets are point masses: without Jupiter's and Saturn's flattening, the
+  innermost moons orbit up to 1.5% too slowly (Metis 1.5%, Mimas 0.5%, Io 0.13%).
+- General relativity covers only the central star, to first order.
 - The stored trajectory is kept in memory. For long runs with a small `dt`, use
   `save_every` to store only every n-th state.
 - The Jacobian diagnostic is expensive for many bodies or long runs. It can be

@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -40,14 +41,46 @@ from nbody_sim.simulation import (
     velocity_verlet_integrator,
 )
 
-OUT = Path("docs/report/figures")
+# MAKE_FIGURES_DARK=1: dark versions of the figures for the website (docs/report/figures_dark/*.png);
+# numbers.tex, the number cache and the report figures are then left untouched
+DARK = os.environ.get("MAKE_FIGURES_DARK") == "1"
+OUT = Path("docs/report/figures_dark" if DARK else "docs/report/figures")
 OUT.mkdir(parents=True, exist_ok=True)
+FG = "0.85" if DARK else "k"  # reference lines
+# raw measurements of the timing parts: the dark figures are drawn from these instead of timing again
+DATA_DIR = Path("outputs/report_data")
+
+
+def measured(part, measure):
+    """Timing data of a part: measured (and stored) in a normal run, loaded from the last one in dark mode."""
+    path = DATA_DIR / f"{part}.json"
+    if DARK:
+        if not path.exists():
+            sys.exit(f"{path} missing: run make_figures.py {part} once without MAKE_FIGURES_DARK")
+        return json.loads(path.read_text())
+    data = measure()
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
+    return data
 NUMBERS = {}
 OLD = "course-submission"
 OLD_NAMES = {}  # scenario names at that tag (first alias of each name)
 for _old, _new in scenarios.ALIASES.items():
     OLD_NAMES.setdefault(_new, _old)
+if DARK:
+    plt.style.use("dark_background")
+    plt.rcParams.update({"figure.facecolor": "#0b0d17", "axes.facecolor": "#0b0d17", "savefig.facecolor": "#0b0d17",
+                         "axes.edgecolor": "0.4", "grid.color": "0.6"})
 plt.rcParams.update({"font.size": 9, "axes.grid": True, "grid.alpha": 0.3, "savefig.bbox": "tight"})
+
+
+def save(fig, name, **kw):
+    """Save a figure of the report; in dark mode as PNG for the website."""
+    path = OUT / name
+    if DARK:
+        path = path.with_suffix(".png")
+        kw.setdefault("dpi", 150)
+    fig.savefig(path, **kw)
 
 
 def latex_number(text):
@@ -143,7 +176,7 @@ def galaxy():
         ax.set_ylim(-ext, ext)
         ax.set_title(f"after, t = {tt}")
         ax.set_aspect("equal")
-    fig.savefig(OUT / "galaxy_snapshots.png", dpi=150)
+    save(fig, "galaxy_snapshots.png", dpi=150)
     plt.close(fig)
 
     fig, axes = plt.subplots(1, 3, figsize=(12, 3.3))
@@ -159,7 +192,7 @@ def galaxy():
     for ax in axes:
         ax.set_xlabel("t")
         ax.legend()
-    fig.savefig(OUT / "galaxy_diagnostics.pdf")
+    save(fig, "galaxy_diagnostics.pdf")
     plt.close(fig)
 
     _, k_e, p_e = total_energy(out_new[..., :1], m_new, 1, 1.0, a["softening"])
@@ -202,7 +235,7 @@ def animations():
                 axes[row, col].axis("off")
             axes[0, col].set_title(f"before: {name}")
             axes[1, col].set_title(f"after: {name}")
-        fig.savefig(OUT / "animation_before_after.png", dpi=170)
+        save(fig, "animation_before_after.png", dpi=170)
         plt.close(fig)
 
 
@@ -226,7 +259,7 @@ def softening():
     for ax in axes:
         ax.set_xlabel("t")
         ax.legend()
-    fig.savefig(OUT / "softening.pdf")
+    save(fig, "softening.pdf")
     plt.close(fig)
 
 
@@ -260,7 +293,7 @@ def jacobian():
     axes[1].set_xlabel("t")
     axes[1].set_title(r"phase-space volume change $|\prod \det J - 1|$")
     axes[1].legend(fontsize=7)
-    fig.savefig(OUT / "jacobian.pdf")
+    save(fig, "jacobian.pdf")
     plt.close(fig)
     num("jacOld", old.max(), ".1e")
     num("jacNew", new.max(), ".1e")
@@ -311,7 +344,7 @@ def kepler():
     axes[2].set_title(r"Kepler 3rd law error in $T^2$ (%)")
     for i, v in enumerate(errs):
         axes[2].text(i, v * 1.5, f"{v:.3g} %", ha="center", fontsize=8)
-    fig.savefig(OUT / "kepler.pdf")
+    save(fig, "kepler.pdf")
     plt.close(fig)
     num("kepExact", exact, ".4f")
     num("kepOld", old_period, ".3f")
@@ -354,7 +387,7 @@ def convergence():
     ax.set_ylabel("final position error")
     ax.set_title("Convergence study, velocity Verlet (expected order 2)")
     ax.legend()
-    fig.savefig(OUT / "convergence.pdf")
+    save(fig, "convergence.pdf")
     plt.close(fig)
     num("convOld", p_old[0], ".2f")
     num("convNew", p_new[0], ".2f")
@@ -394,7 +427,7 @@ def fixed_centres():
     axes[2].set_xlabel("t")
     axes[2].set_title("after: relative error of the conserved quantities")
     axes[2].legend(fontsize=7)
-    fig.savefig(OUT / "fixed_centres.pdf")
+    save(fig, "fixed_centres.pdf")
     plt.close(fig)
     num("fcOldMove", np.abs(out_old[:2, 0] - out_old[:2, 0, :, :1]).max(), ".0f")
     num("fcNewE", e.max(), ".1e")
@@ -434,7 +467,7 @@ def jpl():
     ax.set_ylabel("distance of centre of mass from origin (AU)")
     ax.set_title("Drift of the whole solar system")
     ax.legend()
-    fig.savefig(OUT / "jpl_frame.pdf")
+    save(fig, "jpl_frame.pdf")
     plt.close(fig)
     num("jplOld", com(out_old)[-1], ".3f")
     num("jplNew", com(out_new).max(), ".0e")
@@ -493,28 +526,34 @@ def barnes_hut():
         f(pos, m, 1.0, 1e-12, **kw)
         return time.perf_counter() - t0
 
-    limits = {"vectorized": 3000, "numba": 10000, "p3m": 100000, "barnes-hut": 100000}
-    ns = [100, 300, 1000, 3000, 10000, 30000, 100000]
-    times = {}
-    for name, n_max in limits.items():
-        f = get_force_calculator(name)
-        kw = {} if name == "p3m" else {"softening": 0.05}
-        times[name] = {n: timed(f, *cloud(n), **kw) for n in ns if n <= n_max}
+    def measure():
+        limits = {"vectorized": 3000, "numba": 10000, "p3m": 100000, "barnes-hut": 100000}
+        ns = [100, 300, 1000, 3000, 10000, 30000, 100000]
+        times = {}
+        for name, n_max in limits.items():
+            f = get_force_calculator(name)
+            kw = {} if name == "p3m" else {"softening": 0.05}
+            times[name] = {str(n): timed(f, *cloud(n), **kw) for n in ns if n <= n_max}
+        pos, m = cloud(10000, seed=1)
+        ref = get_force_calculator("numba")(pos, m, 1.0, 1e-12, softening=0.05)
+        bh = get_force_calculator("barnes-hut")
+        thetas = [0.1, 0.2, 0.3, 0.5, 0.7, 1.0]
+        med, p99, cost = [], [], []
+        for th in thetas:
+            err = np.linalg.norm(bh(pos, m, 1.0, 1e-12, softening=0.05, theta=th) - ref, axis=1) / np.linalg.norm(ref, axis=1)
+            med.append(float(np.median(err)))
+            p99.append(float(np.percentile(err, 99)))
+            cost.append(timed(bh, pos, m, softening=0.05, theta=th) / times["numba"]["10000"])
+        force = m[:, None] * bh(pos, m, 1.0, 1e-12, softening=0.05, remove_net_force=False)
+        momentum = float(np.linalg.norm(force.sum(0)) / np.abs(force).sum())
+        return {"times": times, "thetas": thetas, "med": med, "p99": p99, "cost": cost, "momentum": momentum}
+
+    data = measured("barnes_hut", measure)
+    times = {name: {int(n): t for n, t in d.items()} for name, d in data["times"].items()}
+    thetas, med, p99, cost = data["thetas"], data["med"], data["p99"], data["cost"]
+    num("bhMomentum", data["momentum"], ".0e")
     slopes = {k: np.polyfit(np.log([n for n in d if n >= 1000]), np.log([d[n] for n in d if n >= 1000]), 1)[0]
               for k, d in times.items() if sum(n >= 1000 for n in d) >= 2}
-
-    pos, m = cloud(10000, seed=1)
-    ref = get_force_calculator("numba")(pos, m, 1.0, 1e-12, softening=0.05)
-    bh = get_force_calculator("barnes-hut")
-    thetas = [0.1, 0.2, 0.3, 0.5, 0.7, 1.0]
-    med, p99, cost = [], [], []
-    for th in thetas:
-        err = np.linalg.norm(bh(pos, m, 1.0, 1e-12, softening=0.05, theta=th) - ref, axis=1) / np.linalg.norm(ref, axis=1)
-        med.append(np.median(err))
-        p99.append(np.percentile(err, 99))
-        cost.append(timed(bh, pos, m, softening=0.05, theta=th) / times["numba"][10000])
-    force = m[:, None] * bh(pos, m, 1.0, 1e-12, softening=0.05, remove_net_force=False)
-    num("bhMomentum", np.linalg.norm(force.sum(0)) / np.abs(force).sum(), ".0e")
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.2))
     for name, d in times.items():
@@ -534,7 +573,7 @@ def barnes_hut():
     lines = ax2.get_legend_handles_labels()[0] + ax3.get_legend_handles_labels()[0]
     ax2.legend(lines, [h.get_label() for h in lines], fontsize=8, loc="upper left")
     fig.tight_layout()
-    fig.savefig(OUT / "barnes_hut.pdf")
+    save(fig, "barnes_hut.pdf")
     plt.close(fig)
 
     num("bhSlope", slopes["barnes-hut"], ".2f")
@@ -576,7 +615,7 @@ def big_galaxy():
         ax.set_xticks([])
         ax.set_yticks([])
         ax.set_title(f"t = {tt}")
-    fig.savefig(OUT / "big_galaxy.png", dpi=170)
+    save(fig, "big_galaxy.png", dpi=170)
     plt.close(fig)
 
     fig, axes = plt.subplots(1, 3, figsize=(12, 3.3))
@@ -593,7 +632,7 @@ def big_galaxy():
     for ax in axes:
         ax.set_xlabel("t")
         ax.legend(fontsize=7)
-    fig.savefig(OUT / "big_galaxy_diagnostics.pdf")
+    save(fig, "big_galaxy_diagnostics.pdf")
     plt.close(fig)
 
     o_s = runs["disk-galaxy-200"][0]
@@ -611,6 +650,19 @@ def validation():
     plots = ["01_two_body_error_analysis", "02_two_body_kepler_verification", "03_euler_error_analysis",
              "04_lagrange_error_analysis", "05_two_body_convergence", "06_two_vs_three_body_comparison"]
     env = {"MPLBACKEND": "Agg", "PATH": ""}
+    if DARK:
+        # both validation scripts (old and new) draw with matplotlib's default colours: a settings file
+        # outside the scripts turns their plots dark too, without changing them
+        rc = Path(tempfile.mkdtemp()) / "matplotlibrc"
+        rc.write_text("\n".join(f"{k}: {v}" for k, v in {
+            "figure.facecolor": "0b0d17", "axes.facecolor": "0b0d17", "savefig.facecolor": "0b0d17",
+            "figure.edgecolor": "0b0d17", "savefig.edgecolor": "0b0d17", "axes.edgecolor": "666666",
+            "text.color": "d9d9d9", "axes.labelcolor": "d9d9d9", "xtick.color": "d9d9d9", "ytick.color": "d9d9d9",
+            "grid.color": "999999", "legend.facecolor": "0b0d17", "legend.edgecolor": "666666",
+            "patch.edgecolor": "d9d9d9", "lines.color": "d9d9d9",
+            "axes.prop_cycle": "cycler('color', ['8dd3c7', 'feffb3', 'bfbbd9', 'fa8174', '81b1d2', 'fdb462', "
+                               "'b3de69', 'bc82bd', 'ccebc4', 'ffed6f'])"}.items()) + "\n")
+        env["MATPLOTLIBRC"] = str(rc)
     python = str(Path(".venv/bin/python").absolute())  # resolve() would follow the venv symlink to system python
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -677,12 +729,12 @@ def validation():
                 axes[row, col].axis("off")
                 axes[row, col].set_title(f"{'before' if col == 0 else 'after'}: {name[3:].replace('_', ' ')}")
         fig.tight_layout()
-        fig.savefig(OUT / "validation_before_after.png", dpi=170)
+        save(fig, "validation_before_after.png", dpi=170)
         plt.close(fig)
 
 # ---------------------------------------------------------------- phase 2: speed
-def parallel():
-    print("parallel")
+def _measure_parallel():
+    """Course-version against current force calculators, thread scaling, cost per tree interaction."""
     import numba
 
     from nbody_sim.integrators.force_calculators import barnes_hut as bh_new
@@ -730,10 +782,6 @@ def parallel():
         rows.append(f"{label} & {n} & {t_old * 1e3:.0f} & {t_one * 1e3:.0f} & {t_all * 1e3:.0f} & "
                     f"{t_old / t_all:.0f}$\\times$ \\\\")
         gains[(label, n)] = t_old / t_all
-    NUMBERS["speedTable"] = "\n".join(rows)
-    num("directGain", gains[("direct sum", 10000)], ".0f")
-    num("bhGainSmall", gains[("Barnes--Hut", 10000)], ".0f")
-    num("bhGainLarge", gains[("Barnes--Hut", 100000)], ".0f")
 
     # thread scaling, fastest and slowest of the repeats
     threads = [1, 2, 4, 8]
@@ -747,11 +795,6 @@ def parallel():
             res.append(timings(f, pos, m, reps, softening=0.05))
         numba.set_num_threads(numba.config.NUMBA_NUM_THREADS)
         scaling[label] = res
-    num("scaleDirect", scaling["direct sum, N = 10^4"][0][0] / scaling["direct sum, N = 10^4"][-1][0], ".1f")
-    num("scaleBH", scaling["Barnes-Hut, N = 10^5"][0][0] / scaling["Barnes-Hut, N = 10^5"][-1][0], ".1f")
-    num("scaleSpread", max(r[1] / r[0] for res in scaling.values() for r in res), ".1f")
-    num("scaleFourDirect", scaling["direct sum, N = 10^4"][0][0] / scaling["direct sum, N = 10^4"][2][0], ".1f")
-    num("scaleFourBH", scaling["Barnes-Hut, N = 10^5"][0][0] / scaling["Barnes-Hut, N = 10^5"][2][0], ".1f")
 
     # time per tree interaction, before (unsorted) and after sorting, one thread
     ns_list, per_old, per_new, inter = [1000, 10000, 100000], [], [], []
@@ -764,6 +807,26 @@ def parallel():
         per_new.append(timings(bh_new.calculate_forces, pos, m, reps, softening=0.05)[0] / count * 1e9)
         inter.append(count / n)
     numba.set_num_threads(numba.config.NUMBA_NUM_THREADS)
+    return {"rows": rows, "gains": {f"{k[0]}|{k[1]}": v for k, v in gains.items()}, "threads": threads,
+            "scaling": scaling, "ns_list": ns_list, "per_old": [float(x) for x in per_old],
+            "per_new": [float(x) for x in per_new], "inter": [float(x) for x in inter]}
+
+
+def parallel():
+    print("parallel")
+    data = measured("parallel", _measure_parallel)
+    NUMBERS["speedTable"] = "\n".join(data["rows"])
+    gains = data["gains"]
+    num("directGain", gains["direct sum|10000"], ".0f")
+    num("bhGainSmall", gains["Barnes--Hut|10000"], ".0f")
+    num("bhGainLarge", gains["Barnes--Hut|100000"], ".0f")
+    threads, scaling = data["threads"], data["scaling"]
+    num("scaleDirect", scaling["direct sum, N = 10^4"][0][0] / scaling["direct sum, N = 10^4"][-1][0], ".1f")
+    num("scaleBH", scaling["Barnes-Hut, N = 10^5"][0][0] / scaling["Barnes-Hut, N = 10^5"][-1][0], ".1f")
+    num("scaleSpread", max(r[1] / r[0] for res in scaling.values() for r in res), ".1f")
+    num("scaleFourDirect", scaling["direct sum, N = 10^4"][0][0] / scaling["direct sum, N = 10^4"][2][0], ".1f")
+    num("scaleFourBH", scaling["Barnes-Hut, N = 10^5"][0][0] / scaling["Barnes-Hut, N = 10^5"][2][0], ".1f")
+    ns_list, per_old, per_new, inter = data["ns_list"], data["per_old"], data["per_new"], data["inter"]
     num("nsOldSmall", per_old[0], ".0f")
     num("nsOldLarge", per_old[-1], ".0f")
     num("nsNewLarge", per_new[-1], ".0f")
@@ -776,7 +839,7 @@ def parallel():
         worst = np.array([r[1] for r in res])
         ax1.errorbar(threads, best[0] / best, yerr=[np.zeros(4), best[0] / best - best[0] / worst],
                      fmt="o-", capsize=3, label=label)
-    ax1.plot(threads, threads, "k:", lw=1, label="ideal")
+    ax1.plot(threads, threads, ls=":", color=FG, lw=1, label="ideal")
     ax1.axvline(4, color="0.6", lw=1, ls="--")
     ax1.text(4.1, 1.2, "4 physical cores", fontsize=8, color="0.4")
     ax1.set_xlabel("threads")
@@ -790,7 +853,7 @@ def parallel():
     ax2.set_title("Barnes-Hut: cost of one tree interaction")
     ax2.legend(fontsize=8)
     fig.tight_layout()
-    fig.savefig(OUT / "parallel.pdf")
+    save(fig, "parallel.pdf")
     plt.close(fig)
 
 # ---------------------------------------------------------------- phase 1 leftovers
@@ -1045,8 +1108,228 @@ def verlet_speed():
     num("speedSame", "yes" if np.array_equal(res["old"], res["new"]) else "no", "")
 
 
+# ---------------------------------------------------------------- phase 3: solar system stability
+def _solar_merged():
+    """Solar system 2024-02-01 with Earth and Moon as one body, and the time unit in days."""
+    from nbody_sim.analytics import stability
+
+    nv, m, _ = scenarios.consult_scenario("solar-system-2024-02-01")
+    m, state = stability.merge_bodies(m, nv[..., 0].copy(), 3, 4)
+    raw = json.loads(Path("assets/jpl_data_20240201.json").read_text())["scenarios"]["solar-system-2024-02-01"]
+    unit_days = np.sqrt(raw["length_scale"] ** 3 / (6.67430e-11 * raw["mass_scale"])) / 86400
+    return m, state, unit_days
+
+
+def _mercury_precession(out, m, every_years):
+    """Arcsec per century, angle of mercury's eccentricity vector in the reference (x-y) plane."""
+    r = out[1, 0] - out[0, 0]
+    v = out[1, 1] / m[1] - out[0, 1] / m[0]
+    h = np.cross(r, v, axis=0)
+    e = np.cross(v, h, axis=0) / (m[0] + m[1]) - r / np.linalg.norm(r, axis=0)
+    angle = np.unwrap(np.arctan2(e[1], e[0]))
+    return np.polyfit(np.arange(len(angle)) * every_years, angle, 1)[0] * 100 * 206265
+
+
+def precession():
+    print("mercury precession, mars eccentricity")
+    from nbody_sim.analytics import stability
+    from nbody_sim.integrators.compiled import verlet_direct
+    from nbody_sim.integrators.wisdom_holman import wisdom_holman_integrator
+
+    m, state, unit_days = _solar_merged()
+
+    def integrate(method, dt_days, years, every_years):
+        every = round(every_years * 365.25 / dt_days)
+        n = round(years / every_years) + 1
+        x = np.zeros(state.shape + (n,))
+        x[..., 0] = state
+        if method == "wh":
+            return wisdom_holman_integrator(x, m, n, dt_days / unit_days, save_every=every)
+        return verlet_direct(x, m, n, dt_days / unit_days, 1.0, 1e-20, save_every=every)
+
+    # 10-year samples: even Verlet with dt = 1 day turns mercury's perihelion by only ~0.4 rad between two
+    # samples, well below the pi at which np.unwrap would pick the wrong branch
+    rates = {}
+    for method, dts in [("verlet", [1, 0.5, 0.25, 0.125]), ("wh", [8, 4, 2, 1])]:
+        for dt_days in dts:
+            rates[(method, dt_days)] = _mercury_precession(integrate(method, dt_days, 1000, 10), m, 10)
+    ref = rates[("wh", 1)]
+    fig, axes = plt.subplots(1, 2, figsize=(11, 3.8))
+    for method, label, marker in [("verlet", "velocity Verlet", "o"), ("wh", "Wisdom-Holman", "s")]:
+        dts = np.array([d for (k, d) in rates if k == method])
+        err = np.array([abs(rates[(method, d)] - ref) for d in dts])
+        keep = err > 0
+        axes[0].loglog(dts[keep], err[keep], marker + "-", label=label)
+    d = np.array([0.125, 8])
+    axes[0].loglog(d, abs(rates[("verlet", 0.25)] - ref) * (d / 0.25) ** 2, ls=":", color=FG, lw=0.8, label=r"$\propto dt^2$")
+    axes[0].axhline(43, color="tab:red", lw=0.8, ls="--", label="general relativity (43)")
+    ticks = [0.125, 0.25, 0.5, 1, 2, 4, 8]
+    axes[0].set_xticks(ticks, [f"{x:g}" for x in ticks])
+    axes[0].minorticks_off()
+    axes[0].set_xlabel("time step (days)")
+    axes[0].set_ylabel(f"|precession - {ref:.1f}| (arcsec / century)")
+    axes[0].set_title("Mercury's perihelion precession, 1000 years")
+    axes[0].legend(fontsize=7)
+
+    for method, dt_days, label in [("verlet", 1, "velocity Verlet, dt = 1 day"), ("wh", 4, "Wisdom-Holman, dt = 4 days")]:
+        out = integrate(method, dt_days, 2e5, 1000)
+        _, e = stability.heliocentric_elements(out, m)
+        axes[1].plot(np.arange(out.shape[-1]), e[4], label=label)  # one sample per 1000 years
+        num("marsEmax" + ("Verlet" if method == "verlet" else "WH"), e[4].max(), ".2f")
+    axes[1].set_xlabel("thousand years")
+    axes[1].set_ylabel("eccentricity of Mars")
+    axes[1].set_title("Mars over 200 000 years")
+    axes[1].legend(fontsize=7)
+    save(fig, "precession.pdf")
+    plt.close(fig)
+    num("precRef", ref, ".0f")
+    num("precWHEight", rates[("wh", 8)], ".1f")
+    num("precWHFour", rates[("wh", 4)], ".1f")
+    num("precWHTwo", rates[("wh", 2)], ".1f")
+    num("precVerletOne", rates[("verlet", 1)], ".0f")
+    num("precVerletHalf", rates[("verlet", 0.5)], ".0f")
+    num("precVerletQuarter", rates[("verlet", 0.25)], ".0f")
+    num("precVerletEighth", rates[("verlet", 0.125)], ".0f")
+    num("precVerletCoef", (rates[("verlet", 0.25)] - ref) / 0.25**2, ".0f")
+
+
+def false_chaos():
+    print("false chaos of two nearby orbits")
+    from nbody_sim.analytics import stability
+
+    m, state, unit_days = _solar_merged()
+    keep = [0, 1]
+    m2, s2 = m[keep], state[keep].copy()
+    s2[:, 0], s2[:, 1] = to_com(m2, s2)
+    dev = stability.perturb(m2, s2, 1e-8, np.random.default_rng(0)) - s2
+    dt = 4 / unit_days
+    steps = round(1000 * 365.25 / 4)
+    n = 100
+    t = np.arange(1, n + 1) * steps * dt
+    years = t * unit_days / 365.25
+    fig, ax = plt.subplots(figsize=(6, 3.6))
+    for f, label in [(stability.lyapunov_benettin, "two nearby orbits"), (stability.lyapunov_variational, "tangent vector")]:
+        lam, _ = f(m2, s2, dev, n, steps, dt)
+        log_sum = lam * t
+        ax.plot(years / 1000, log_sum, label=label)
+        num("falseLogSum" if f is stability.lyapunov_benettin else "tangentLogSum", log_sum[-1], ".1f")
+    ax.set_xlabel("thousand years")
+    ax.set_ylabel(r"$\sum \ln(d_k / d_0)$")
+    ax.set_title("Sun and Mercury only (no chaos possible)")
+    ax.legend(fontsize=8)
+    save(fig, "false_chaos.pdf")
+    plt.close(fig)
+
+
+def to_com(m, state):
+    from nbody_sim.utils import to_com_frame
+
+    return to_com_frame(m, state[:, 0], state[:, 1])
+
+
+def euler_instability():
+    print("euler collinear instability")
+    from nbody_sim.analytics import EulerCollinearSolution
+    from nbody_sim.integrators.compiled import verlet_direct
+
+    m = np.array([10.0, 1.0, 5.0])
+    exact = EulerCollinearSolution().generate_analytical_trajectory(m, 2.0, 1.0, 1, 0.0)[..., 0]
+    omega = exact[2, 1, 1] / m[2] / exact[2, 0, 0]
+    period = 2 * np.pi / omega
+
+    def advance(x, steps, dt):
+        nv = np.zeros(x.shape + (2,))
+        nv[..., 0] = x
+        return verlet_direct(nv, m, 2, dt, 1.0, 1e-12, save_every=steps)[..., 1]
+
+    # largest Floquet multiplier: eigenvalue of the one-period map, by central differences
+    dt = period / round(period / 5e-4)
+    steps = round(period / dt)
+    h = 1e-11
+    cols = [(advance(exact + h * e.reshape(exact.shape), steps, dt) - advance(exact - h * e.reshape(exact.shape), steps, dt)).ravel()
+            / (2 * h) for e in np.eye(exact.size)]
+    multiplier = np.abs(np.linalg.eigvals(np.array(cols).T)).max()
+    lam = np.log(multiplier) / period
+
+    old = git_json(OLD, "assets/special_three_body_scenarios.json")["scenarios"]["euler-collinear"]
+    old_state = np.stack([np.array(old["initial_positions"]), np.array(old["initial_momenta"])], axis=1)
+    fig, ax = plt.subplots(figsize=(6.5, 3.6))
+    chunk = round(0.05 * period / dt)
+    t = np.arange(1, 61) * chunk * dt
+    errors = {}
+    for x0, label, key in [(old_state, "8-digit initial data (course)", "eulerBreakOld"), (exact, "exact initial data (now)", "eulerBreakNew")]:
+        x, err = x0.copy(), []
+        for k in range(60):
+            x = advance(x, chunk, dt)
+            th = omega * t[k]
+            rot = np.array([[np.cos(th), -np.sin(th), 0], [np.sin(th), np.cos(th), 0], [0, 0, 1]])
+            err.append(np.abs(x[:, 0] - exact[:, 0] @ rot.T).max())
+        err = errors[key] = np.array(err)
+        ax.semilogy(t / period, err, label=label)
+        num(key, t[np.argmax(err > 0.1)] / period, ".1f")
+    # growth e^(lambda t) of the most unstable direction, drawn through the 8-digit curve at 1e-4: the error
+    # needs a while to turn into that direction, so a line from t = 0 would sit too high
+    k = np.argmax(errors["eulerBreakOld"] > 1e-4)
+    ax.semilogy(t / period, 1e-4 * np.exp(lam * (t - t[k])), ls=":", color=FG, lw=0.8,
+                label=rf"growth $e^{{\lambda t}}$, $\lambda = {lam:.2f}$ (Floquet)")
+    ax.set_ylim(1e-10, 10)
+    ax.set_xlabel("periods")
+    ax.set_ylabel("largest position error")
+    ax.set_title("Euler's collinear orbit (masses 10, 1, 5)")
+    ax.legend(fontsize=7)
+    save(fig, "euler_instability.pdf")
+    plt.close(fig)
+    num("eulerMultiplier", multiplier, ".1e")
+    num("eulerLambda", lam, ".2f")
+    num("eulerEfold", 1 / lam, ".2f")
+    num("eulerPeriod", period, ".2f")
+    num("eulerOldError", np.abs(old_state - exact).max(), ".1e")
+
+
+def stability():
+    print("solar system stability (needs the 50 Myr runs of scripts/stability_study.py)")
+    runs = {dt: Path(f"outputs/stability/solar-system-2024-02-01_5e+07y_4copies_dt{dt}d_wisdom-holman/runs.npz")
+            for dt in (4, 8)}
+    if not all(p.exists() for p in runs.values()):
+        print("  skipped: run scripts/stability_study.py --years 5e7 --copies 4 --dt-days 4 (and 8) first")
+        return
+    data = {dt: np.load(p) for dt, p in runs.items()}
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.2))
+    for dt, style in [(4, "-"), (8, "--")]:
+        d = data[dt]
+        t, lam = d["t_years"][1:], d["lam_per_year"] * 1e6
+        for k in range(lam.shape[0]):
+            axes[0].loglog(t, lam[k], style, lw=0.8, color=f"C{k}", label=f"dt = {dt} d" if k == 0 else None)
+        half = lam.shape[1] // 2 - 1
+        num(f"stabLam{'Four' if dt == 4 else 'Eight'}", np.median(lam[:, -1]), ".2f")
+        num(f"stabRatio{'Four' if dt == 4 else 'Eight'}", np.median(lam[:, -1] / lam[:, half]), ".2f")
+    t = data[4]["t_years"][1:]
+    lam4 = data[4]["lam_per_year"] * 1e6
+    axes[0].loglog(t, lam4[:, 0].mean() * t[0] / t, ls=":", color=FG, lw=0.8, label=r"$\propto 1/t$ (regular)")
+    axes[0].axhspan(1 / 5, 1 / 4, color="tab:red", alpha=0.15, label="Lyapunov time 4-5 Myr (literature)")
+    axes[0].set_xlabel("years")
+    axes[0].set_ylabel(r"$\lambda(t)$ (1 / Myr)")
+    axes[0].set_title("Finite-time Lyapunov exponent, 4 perturbed copies")
+    axes[0].legend(fontsize=7)
+    d = data[4]
+    names = [str(n) for n in d["names"]]
+    for i in range(1, len(names)):
+        axes[1].plot(d["t_years"] / 1e6, d["e"][i], lw=0.5, label=names[i])
+    axes[1].set_xlabel("million years")
+    axes[1].set_ylabel("eccentricity")
+    axes[1].set_title("Eccentricities (reference run, dt = 4 days)")
+    axes[1].legend(fontsize=7, ncol=2)
+    save(fig, "stability.png", dpi=160)
+    plt.close(fig)
+    num("stabMercuryEmax", d["e"][1].max(), ".2f")
+    num("stabYears", d["t_years"][-1] / 1e6, ".0f")
+    summary = json.loads(runs[4].with_name("summary.json").read_text())
+    num("stabEnergy", summary["max_energy_error"], ".1e")
+
+
 PARTS = [galaxy, animations, softening, jacobian, kepler, convergence, fixed_centres, jpl, periodic, verlet_speed,
-         barnes_hut, big_galaxy, validation, parallel, p3m_fix, bh_momentum, profile]
+         barnes_hut, big_galaxy, validation, parallel, p3m_fix, bh_momentum, profile,
+         precession, false_chaos, euler_instability, stability]
 
 if __name__ == "__main__":
     import resource
@@ -1072,8 +1355,11 @@ if __name__ == "__main__":
     for part in PARTS:
         if part.__name__ in chosen:
             part()
-            cache.parent.mkdir(exist_ok=True)
-            cache.write_text(json.dumps(NUMBERS))
+            if not DARK:
+                cache.parent.mkdir(exist_ok=True)
+                cache.write_text(json.dumps(NUMBERS))
+    if DARK:
+        sys.exit(0)  # figures for the website only
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2
     print(f"  {' '.join(chosen)}: peak memory {peak:.1f} GB")
     tables = ["fcOldTable", "periodicTable", "validationTable", "speedTable", "stepTable", "profileTable"]

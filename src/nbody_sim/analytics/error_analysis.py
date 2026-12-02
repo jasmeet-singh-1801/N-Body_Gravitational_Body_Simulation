@@ -6,6 +6,7 @@ orbits, Kepler's laws for a simulated orbit, and convergence with dt. Used by sc
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Union
 
+import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.gridspec import GridSpec
@@ -32,6 +33,28 @@ def set_publication_style():
         'grid.linestyle': '--',
         'grid.linewidth': 0.5,
     })
+
+
+def _dark():
+    """True when the active matplotlib style has a dark background (e.g. the website's figures)."""
+    r, g, b, _ = matplotlib.colors.to_rgba(plt.rcParams["axes.facecolor"])
+    return 0.299 * r + 0.587 * g + 0.114 * b < 0.5
+
+
+def _fg():
+    """Foreground colour of the active style: black on white, light on dark."""
+    return plt.rcParams["text.color"]
+
+
+def _muted():
+    return "0.6" if _dark() else "0.4"
+
+
+def _box(light_colour, **kw):
+    """Text box: the given pastel colour on white figures, a dark tinted box on dark ones."""
+    if _dark():  # an alpha argument would bring the pastel back, so it is ignored here
+        return dict(boxstyle="round", facecolor=matplotlib.colors.to_rgba(light_colour, 0.12), edgecolor="0.5")
+    return dict(boxstyle="round", facecolor=light_colour, **kw)
 
 
 def pericentre_times(r, dt):
@@ -214,7 +237,7 @@ def plot_error_analysis_comprehensive(
                       label=f'body {i}')
         ax_orbit.plot(n_vars_truth[i, 0, 0, 0], n_vars_truth[i, 0, 1, 0], 'o', color=colors[i], ms=6)
     ax_orbit.plot([], [], color='0.5', lw=6, alpha=0.25, label='exact')
-    ax_orbit.plot([], [], '--', color='0.3', lw=1.2, label='simulation')
+    ax_orbit.plot([], [], '--', color=_muted(), lw=1.2, label='simulation')
     ax_orbit.set_aspect('equal', adjustable='datalim')
     ax_orbit.set_xlabel('x')
     ax_orbit.set_ylabel('y')
@@ -228,10 +251,10 @@ def plot_error_analysis_comprehensive(
     ax_pos.set_title('Distance to the exact position')
     ax_pos.legend(fontsize=8)
 
-    ax_energy.semilogy(time, energy_error + 1e-17, color='k', lw=1.5)
+    ax_energy.semilogy(time, energy_error + 1e-17, color=_fg(), lw=1.5)
     for limit, word in ENERGY_RATINGS[:-1]:
         ax_energy.axhline(limit, color='0.6', lw=0.8, ls=':')
-        ax_energy.text(time[-1], limit, f' {word} below', fontsize=7, color='0.4', va='bottom', ha='right')
+        ax_energy.text(time[-1], limit, f' {word} below', fontsize=7, color=_muted(), va='bottom', ha='right')
     ax_energy.set_xlabel('time')
     ax_energy.set_title(r'Relative energy error $|E(t) - E_0| / |E_0|$')
 
@@ -254,9 +277,8 @@ def plot_error_analysis_comprehensive(
     ax_text.axis('off')
     ax_text.text(0.02, 0.95, "\n".join(lines), va='top', family='monospace', fontsize=10,
                  transform=ax_text.transAxes,
-                 bbox=dict(boxstyle='round', facecolor={"excellent": '#dff5df', "good": '#fff6d9',
-                                                        "acceptable": '#fde2d6', "poor": '#f9d0d0'}[rating],
-                           edgecolor='0.6'))
+                 bbox=_box({"excellent": '#dff5df', "good": '#fff6d9', "acceptable": '#fde2d6',
+                            "poor": '#f9d0d0'}[rating], edgecolor='0.6'))
 
     fig.suptitle(f'{solver_type}: simulation against the exact solution', fontweight='bold')
     if save_path:
@@ -311,9 +333,9 @@ def plot_kepler_laws_verification(
     r_min_idx = np.argmin(r_mag)
 
     ax1.plot(r_rel[0, r_min_idx], r_rel[1, r_min_idx], 'go', markersize=10,
-            markeredgecolor='black', label='Periapsis')
+            markeredgecolor=_fg(), label='Periapsis')
     ax1.plot(r_rel[0, r_max_idx], r_rel[1, r_max_idx], 'ro', markersize=10,
-            markeredgecolor='black', label='Apoapsis')
+            markeredgecolor=_fg(), label='Apoapsis')
 
     ax1.set_xlabel('X Position', fontweight='bold')
     ax1.set_ylabel('Y Position', fontweight='bold')
@@ -366,7 +388,7 @@ def plot_kepler_laws_verification(
 
     if period_found and period > 0:
         ax3.scatter(a**3, period**2, s=200, c='b', marker='o',
-                edgecolors='black', linewidth=2, zorder=5, label='Measured')
+                edgecolors=_fg(), linewidth=2, zorder=5, label='Measured')
 
         a3_range = np.linspace(0, max(a**3 * 1.5, 0.1), 100)
         T2_theory = (4 * np.pi**2 / (G_val * M)) * a3_range
@@ -381,7 +403,7 @@ def plot_kepler_laws_verification(
 
         ax3.text(0.05, 0.95, kepler_text, transform=ax3.transAxes,
                 fontsize=10, verticalalignment='top',
-                bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8))
+                bbox=_box('wheat', alpha=0.8))
     else:
         a3_range = np.linspace(0, a**3 * 1.5, 100)
         T2_theory = (4 * np.pi**2 / (G_val * M)) * a3_range
@@ -393,7 +415,7 @@ def plot_kepler_laws_verification(
                         f"Estimated a³ = {a**3:.3f}",
                 ha='center', va='center', transform=ax3.transAxes,
                 fontsize=12, style='italic',
-                bbox=dict(boxstyle='round', facecolor='#FFCCCC', alpha=0.8))
+                bbox=_box('#FFCCCC', alpha=0.8))
 
     ax3.set_xlabel('Semi-major axis cubed (a³)', fontweight='bold')
     ax3.set_ylabel('Period squared (T²)', fontweight='bold')
@@ -450,7 +472,7 @@ def plot_kepler_laws_verification(
 
     ax4.text(0.1, 0.95, summary_text, transform=ax4.transAxes,
             fontsize=11, verticalalignment='top', family='monospace',
-            bbox=dict(boxstyle='round', facecolor='#E6F3FF', alpha=0.9, edgecolor='black'))
+            bbox=_box('#E6F3FF', alpha=0.9))
 
     plt.suptitle('Kepler\'s Laws Verification - 2-Body Problem',
                 fontsize=16, fontweight='bold')
@@ -626,7 +648,7 @@ def plot_error_convergence(
 
     ax.text(0.98, 0.03, text, transform=ax.transAxes,
             fontsize=12, va='bottom', ha='right',
-            bbox=dict(boxstyle='round', facecolor=color, alpha=0.8, edgecolor='black'))
+            bbox=_box(color, alpha=0.8))
 
     fig.tight_layout()
 

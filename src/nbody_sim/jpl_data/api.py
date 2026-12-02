@@ -50,8 +50,12 @@ def fetch_body(name: str, epoch_iso: str) -> tuple[float, list, list]:
     momentum = [mass * v for v in vel_m_s]
     return mass, pos_m, momentum
 
-def build_scenario_jpl(bodies: list[str], epoch_iso: str, scenario_name: str = "jpl-snapshot") -> dict:
-    """Build a scenario by fetching real JPL Horizons data."""
+def build_scenario_jpl(bodies: list[str], epoch_iso: str, scenario_name: str = "jpl-snapshot",
+                       substeps: int | None = None, save_every: int | None = None, time_steps: int | None = None) -> dict:
+    """
+    Build a scenario by fetching real JPL Horizons data. dt is 1 day / substeps, every save_every-th state is
+    stored, time_steps stored states; defaults: 4 steps per day with the Moon (stored daily), else 1 day, 5 years.
+    """
     masses = []
     positions = []
     momenta = []
@@ -80,10 +84,10 @@ def build_scenario_jpl(bodies: list[str], epoch_iso: str, scenario_name: str = "
         "initial_positions": positions.tolist(),
         "initial_momenta": momenta.tolist(),
         "integrator_args": {
-            "dt": dt / MOON_SUBSTEPS if "moon" in bodies else dt,
+            "dt": dt / (substeps or (MOON_SUBSTEPS if "moon" in bodies else 1)),
             "tolerance": RECOMMENDED_INTEGRATOR_ARGS["tolerance"] / length_scale,
-            "time_steps": RECOMMENDED_INTEGRATOR_ARGS["time_steps"],
-            **({"save_every": MOON_SUBSTEPS} if "moon" in bodies else {}),
+            "time_steps": time_steps or RECOMMENDED_INTEGRATOR_ARGS["time_steps"],
+            **({"save_every": save_every or MOON_SUBSTEPS} if "moon" in bodies else {}),
         },
         "body_names": bodies,
         "epoch": epoch_iso
@@ -103,7 +107,8 @@ def fetch_scenarios_jpl(chosen_scenario: str, epoch_iso: str) -> dict[str, dict]
     all_data = {}
     for key, info in scenarios.items():
         try:
-            scenario_data = build_scenario_jpl(info['bodies'], epoch_iso, scenario_name=key)
+            scenario_data = build_scenario_jpl(info['bodies'], epoch_iso, scenario_name=key, substeps=info.get("substeps"),
+                                               save_every=info.get("save_every"), time_steps=info.get("time_steps"))
             full_key = key + '-' + epoch_iso
             all_data[full_key] = scenario_data[full_key]
         except Exception as e:
