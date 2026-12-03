@@ -2,8 +2,8 @@
 Direct summation compiled with Numba, parallel over the bodies.
 
 Each body's acceleration is summed over all others in index order, so the result does not depend
-on the number of threads, and it is bit-for-bit the same as the earlier serial version.
-Plain scalars instead of small arrays per pair: no memory allocation inside the double loop.
+on the number of threads. Plain scalars instead of small arrays per pair: no memory allocation
+inside the double loop.
 """
 import numpy as np
 from numba import njit, prange
@@ -53,9 +53,7 @@ def _forces_parallel(positions, masses, G, tolerance, softening):
 
 
 def calculate_forces(positions, masses, G=1.0, tolerance=1e-10, softening=0.0):
-    """
-    Calculate gravitational accelerations using Numba JIT compilation, on all threads.
-    """
+    """Accelerations by direct summation; parallel from PARALLEL_MIN_BODIES bodies on."""
     if masses.ndim == 2:
         masses = masses.flatten()
 

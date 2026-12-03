@@ -2,9 +2,7 @@ import numpy as np
 
 
 def calculate_forces(positions, masses, G=1.0, tolerance=1e-10, softening=0.0):
-    """
-    Calculate gravitational accelerations using pure Python loops.
-    """
+    """Direct summation in plain Python loops; slow, kept as a readable reference."""
     N = positions.shape[0]
     accel = np.zeros_like(positions)
 

@@ -2,9 +2,7 @@ import numpy as np
 
 
 def calculate_forces(positions, masses, G=1.0, tolerance=1e-10, softening=0.0):
-    """
-    Calculate gravitational accelerations using vectorized numpy operations for efficiency.
-    """
+    """Direct summation with NumPy broadcasting; builds (N, N, 3) arrays, so only for small N."""
     if masses.ndim == 1:
         masses = masses.reshape(-1, 1)
 
