@@ -19,7 +19,11 @@ docs/report/*.fdb_latexmk
 docs/report/*.fls
 docs/report/*.log
 docs/report/*.out
+docs/report/*.toc
+docs/report/report.pdf
+docs/report/report.tex
 
 # Python build output
 build/
 dist/
+
