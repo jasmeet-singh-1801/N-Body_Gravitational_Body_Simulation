@@ -4,12 +4,15 @@ orbits, Kepler's laws for a simulated orbit, and convergence with dt. Used by sc
 """
 
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
 
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.gridspec import GridSpec
+
+from nbody_sim.analytics.three_body import EquilateralTriangleSolution, EulerCollinearSolution
+from nbody_sim.analytics.two_body import TwoBodySolution
+from nbody_sim.simulation import total_energy
 
 
 def set_publication_style():
@@ -128,7 +131,7 @@ def generate_comparison_data(
     integrator_func,
     integrator_args: dict,
     **solver_params
-) -> Dict:
+) -> dict:
     """
     Exact and numerical solution from the same initial state, with the position error per body
     and the relative energy error. solver_type: 'two_body', 'euler_collinear' or 'lagrange_equilateral';
@@ -138,7 +141,6 @@ def generate_comparison_data(
     print(f"\n  Generating {solver_type} comparison data...")
 
     if n_bodies == 2:
-        from nbody_sim.analytics.two_body import TwoBodySolution
         solver = TwoBodySolution()
 
         # the two-body solver writes into its input
@@ -149,13 +151,11 @@ def generate_comparison_data(
         solver_name = 'Two-Body Keplerian'
 
     elif n_bodies == 3:
-        from nbody_sim.analytics.three_body import EquilateralTriangleSolution, EulerCollinearSolution
-
         if solver_type == 'euler_collinear':
             solver = EulerCollinearSolution()
             R = solver_params.get('R', 2.0)
             n_vars_truth = solver.generate_analytical_trajectory(
-                masses, R, G, time_steps, dt  # Note: order is (m, R, G, time_steps, dt)
+                masses, R, G, time_steps, dt
             )
             solver_name = 'Euler Collinear'
 
@@ -163,7 +163,7 @@ def generate_comparison_data(
             solver = EquilateralTriangleSolution()
             d = solver_params.get('d', 1.0)
             n_vars_truth = solver.generate_analytical_trajectory(
-                masses, d, G, time_steps, dt  # Note: order is (m, d, G, time_steps, dt)
+                masses, d, G, time_steps, dt
             )
             solver_name = 'Lagrange Equilateral'
         else:
@@ -185,7 +185,6 @@ def generate_comparison_data(
 
     position_error = np.linalg.norm(pos_sim - pos_truth, axis=1)  # [n_bodies, time_steps]
 
-    from nbody_sim.simulation import total_energy
     H_truth, _, _ = total_energy(n_vars_truth, masses, time_steps, G)
     H_sim, _, _ = total_energy(n_vars_sim, masses, time_steps, G)
     energy_error = np.abs((H_sim - H_truth) / H_truth[0])
@@ -205,10 +204,10 @@ def generate_comparison_data(
 
 
 def plot_error_analysis_comprehensive(
-    comparison_data: Dict,
-    save_path: Optional[Union[str, Path]] = None,
+    comparison_data: dict,
+    save_path: str | Path | None = None,
     show: bool = True,
-    figsize: Tuple[int, int] = (12, 8.5)
+    figsize: tuple[float, float] = (12, 8.5)
 ) -> plt.Figure:
     """
     Numerical against analytical solution, four panels:
@@ -294,10 +293,10 @@ def plot_error_analysis_comprehensive(
 
 
 def plot_kepler_laws_verification(
-    comparison_data: Dict,
-    save_path: Optional[Union[str, Path]] = None,
+    comparison_data: dict,
+    save_path: str | Path | None = None,
     show: bool = True,
-    figsize: Tuple[int, int] = (16, 12)
+    figsize: tuple[float, float] = (16, 12)
 ) -> plt.Figure:
     """
     Kepler's laws for a two-body run (comparison_data from generate_comparison_data): the relative
@@ -309,10 +308,10 @@ def plot_kepler_laws_verification(
         raise ValueError("Kepler's laws verification only works for 2-body data")
 
     fig = plt.figure(figsize=figsize)
-    gs = GridSpec(2, 2, figure=fig, height_ratios=[1, 1], width_ratios=[1, 1],
-                  hspace=0.3, wspace=0.3)
+    # margins set here: tight_layout cannot handle the text-only axes
+    gs = GridSpec(2, 2, figure=fig, hspace=0.3, wspace=0.3, left=0.07, right=0.97, top=0.9, bottom=0.07)
 
-    n_vars = comparison_data['numerical']  # Use numerical solution
+    n_vars = comparison_data['numerical']
     masses = comparison_data['masses']
     dt = comparison_data['dt']
     time_steps = comparison_data['time_steps']
@@ -374,16 +373,15 @@ def plot_kepler_laws_verification(
     # third law: T^2 = 4 pi^2 a^3 / (G M)
     ax3 = fig.add_subplot(gs[1, 0])
 
-    mu = comparison_data.get('G', 1.0) * np.sum(masses)
+    G_val = comparison_data.get('G', 1.0)
+    M = np.sum(masses)
+    mu = G_val * M
     v_rel = n_vars[1, 1] / masses[1] - n_vars[0, 1] / masses[0]
     checks = kepler_checks(r_rel, v_rel, mu, dt)
     period = checks["period"]
     period_found = period is not None
 
     a = checks["a"]
-
-    G_val = comparison_data.get('G', 1.0)
-    M = np.sum(masses)
     theoretical_T2 = (4 * np.pi**2 / (G_val * M)) * a**3
 
     if period_found and period > 0:
@@ -477,8 +475,6 @@ def plot_kepler_laws_verification(
     plt.suptitle('Kepler\'s Laws Verification - 2-Body Problem',
                 fontsize=16, fontweight='bold')
 
-    fig.tight_layout()
-
     if save_path:
         save_path = Path(save_path)
         save_path.parent.mkdir(parents=True, exist_ok=True)
@@ -494,18 +490,19 @@ def plot_kepler_laws_verification(
 
 
 def plot_error_comparison(
-    two_body_data: Dict,
-    three_body_data: Dict,
-    save_path: Optional[Union[str, Path]] = None,
+    two_body_data: dict,
+    three_body_data: dict,
+    save_path: str | Path | None = None,
     show: bool = True,
-    figsize: Tuple[int, int] = (16, 10)
+    figsize: tuple[float, float] = (16, 10)
 ) -> plt.Figure:
     """Energy and position errors of a two-body and a three-body run side by side, with a table."""
     set_publication_style()
 
     fig = plt.figure(figsize=figsize)
-    gs = GridSpec(2, 2, figure=fig, height_ratios=[1, 0.65],
-                  hspace=0.3, wspace=0.3)
+    # margins set here: tight_layout cannot handle the table axes
+    gs = GridSpec(2, 2, figure=fig, height_ratios=[1, 0.65], hspace=0.3, wspace=0.3,
+                  left=0.07, right=0.97, top=0.9, bottom=0.03)
 
     time_2b = np.arange(two_body_data['time_steps']) * two_body_data['dt']
     time_3b = np.arange(three_body_data['time_steps']) * three_body_data['dt']
@@ -541,8 +538,6 @@ def plot_error_comparison(
     ax2.legend(loc='best', fontsize=10)
 
     ax3 = fig.add_subplot(gs[1, :])
-    ax3.axis('off')
-
     final_energy_2b = energy_error_2b[-1]
     final_energy_3b = energy_error_3b[-1]
 
@@ -582,8 +577,6 @@ def plot_error_comparison(
     plt.suptitle('2-Body vs 3-Body: Numerical Error Comparison',
                 fontsize=16, fontweight='bold')
 
-    fig.tight_layout()
-
     if save_path:
         save_path = Path(save_path)
         save_path.parent.mkdir(parents=True, exist_ok=True)
@@ -599,13 +592,13 @@ def plot_error_comparison(
 
 
 def plot_error_convergence(
-    dt_values: List[float],
-    error_values: List[float],
+    dt_values: list[float],
+    error_values: list[float],
     expected_order: float = 2.0,
     solver_name: str = "Velocity Verlet",
-    save_path: Optional[Union[str, Path]] = None,
+    save_path: str | Path | None = None,
     show: bool = True,
-    figsize: Tuple[int, int] = (10, 8)
+    figsize: tuple[float, float] = (10, 8)
 ) -> plt.Figure:
     """Error against dt on log-log axes, the fitted order and a reference line of slope expected_order."""
     set_publication_style()
@@ -615,15 +608,14 @@ def plot_error_convergence(
     dt_array = np.array(dt_values)
     error_array = np.array(error_values)
 
+    observed_order = np.polyfit(np.log(dt_array), np.log(error_array), 1)[0]
     ax.loglog(dt_array, error_array, 'bo-', linewidth=2, markersize=8,
-             label=f'Measured (slope = {np.polyfit(np.log(dt_array), np.log(error_array), 1)[0]:.2f})')
+              label=f'Measured (slope = {observed_order:.2f})')
 
     dt_ref = np.array([min(dt_array), max(dt_array)])
     error_ref = error_array[0] * (dt_ref / dt_array[0]) ** expected_order
     ax.loglog(dt_ref, error_ref, 'r--', linewidth=2,
-             label=f'slope {expected_order:g} (expected)')
-
-    observed_order = np.polyfit(np.log(dt_array), np.log(error_array), 1)[0]
+              label=f'slope {expected_order:g} (expected)')
 
     ax.set_xlabel('Time Step Δt', fontweight='bold', fontsize=12)
     ax.set_ylabel('Error', fontweight='bold', fontsize=12)
@@ -665,11 +657,3 @@ def plot_error_convergence(
 
     return fig
 
-
-__all__ = [
-    'generate_comparison_data',
-    'plot_error_analysis_comprehensive',
-    'plot_kepler_laws_verification',
-    'plot_error_comparison',
-    'plot_error_convergence'
-]

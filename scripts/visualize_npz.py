@@ -5,7 +5,6 @@ Usage:
     python scripts/visualize_npz.py outputs/results/star_3planets_moon_velocity_verlet_numba.npz
     python scripts/visualize_npz.py outputs/results/star_3planets_moon_velocity_verlet_numba.npz --no-animate --no-show
 """
-
 import argparse
 
 import numpy as np
@@ -15,24 +14,11 @@ from nbody_sim.utils import load_results_npz
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Visualize a saved simulation NPZ file.")
-    parser.add_argument("npz_file", type=str, help="Path to the .npz simulation file.")
-    parser.add_argument(
-        "--no-animate",
-        action="store_true",
-        help="Skip the 3D animation.",
-    )
-    parser.add_argument(
-        "--no-show",
-        action="store_true",
-        help="Do not display plots, only save the files.",
-    )
-    parser.add_argument(
-        "--run-name",
-        type=str,
-        default=None,
-        help="Override the output subdirectory name (default: derived from file stem).",
-    )
+    parser = argparse.ArgumentParser(description="Plots and animation of a saved run.")
+    parser.add_argument("npz_file", help="results file written by run_simulation.py")
+    parser.add_argument("--no-animate", action="store_true", help="skip the animation")
+    parser.add_argument("--no-show", action="store_true", help="save the figures without opening windows")
+    parser.add_argument("--run-name", help="output folder name (default: scenario_integrator_force)")
     return parser.parse_args()
 
 
@@ -40,7 +26,7 @@ def main():
     args = parse_args()
 
     print(f"Loading: {args.npz_file}")
-    data, _ = load_results_npz(args.npz_file)  # FileNotFoundError with the path if it does not exist
+    data, _ = load_results_npz(args.npz_file)
 
     n_vars = data["n_vars"]
     n_mass = data["masses"]
@@ -53,25 +39,21 @@ def main():
     force_calculator = str(data.get("force_calculator", "unknown"))
     tolerance = float(data.get("tolerance", 0.0))
 
-    hamiltonian = data.get("hamiltonian", None)
-    kinetic_energy = data.get("kinetic_energy", None)
-    potential_energy = data.get("potential_energy", None)
-    jacobian_determinants = data.get("jacobian_determinants", None)
-
-    run_name = scenario + '_' + integrator + '_' + force_calculator
-    run_name = run_name.replace('-', '_')
-    show_plots = not args.no_show
-    do_animate = not args.no_animate
+    hamiltonian = data.get("hamiltonian")
+    kinetic_energy = data.get("kinetic_energy")
+    potential_energy = data.get("potential_energy")
+    jacobian_determinants = data.get("jacobian_determinants")
+    run_name = args.run_name or f"{scenario}_{integrator}_{force_calculator}".replace('-', '_')
 
     print(f"  Scenario  : {scenario}")
     print(f"  Integrator: {integrator}")
-    print(f"  Force Calculator: {force_calculator}")
+    print(f"  Force     : {force_calculator}")
     print(f"  Bodies    : {len(n_mass)}")
     print(f"  Time steps: {time_steps}  (dt={dt:.2e})")
     print(f"  Run name  : {run_name}")
 
     if hamiltonian is None:
-        print("[warn] No energy data in file - conservation plot will be empty.")
+        print("  no energy data in the file, the conservation plot stays empty")
         hamiltonian = np.zeros(time_steps)
         kinetic_energy = np.zeros(time_steps)
         potential_energy = np.zeros(time_steps)
@@ -87,11 +69,13 @@ def main():
         time_steps=time_steps,
         run_name=run_name,
         chosen_integrator=integrator,
+        force_calculator=force_calculator,
         G=G,
         tolerance=tolerance,
-        show_plots=show_plots,
-        animate=do_animate,
+        show_plots=not args.no_show,
+        animate=not args.no_animate,
     )
+
 
 if __name__ == "__main__":
     main()

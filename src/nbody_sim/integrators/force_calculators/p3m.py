@@ -6,13 +6,11 @@ The Newtonian potential -G m / r is split with the error function:
     short range  -G m erfc(alpha r) / r   decays fast, summed directly over pairs with r < r_cut
 Long range: masses are assigned to the grid (cloud in cell), convolved with the long-range Green's
 function on a grid of twice the size (zero padding gives open boundaries, the cloud-in-cell smoothing
-is divided out), differentiated with central differences and interpolated back to the bodies. Short range: cell lists with cells of side r_cut.
-r_cut is a few grid cells and alpha r_cut is chosen so that erfc(alpha r_cut) is negligible.
+is divided out), differentiated with central differences and interpolated back to the bodies.
+Short range: cell lists with cells of side r_cut. r_cut is a few grid cells and alpha r_cut is chosen so that erfc(alpha r_cut) is negligible.
 """
 import math
-from itertools import product
 
-import matplotlib.pyplot as plt
 import numpy as np
 from numba import njit, prange
 from scipy.special import erf
@@ -23,7 +21,6 @@ from nbody_sim.config import (
     P3M_ALPHA_RCUT,
     P3M_CUTOFF_CELLS,
     P3M_GRID_SIZES,
-    SHOW_P3M_3D_GRID,
     G,
 )
 
@@ -58,7 +55,7 @@ def compute_accelerations_p3m(
     if grid_size is None:
         grid_size = auto_grid_size(pos.shape[0])
 
-    # --- 1) cubic domain around all bodies, with padding ---
+    # cubic domain around all bodies, with padding
     lo, hi = pos.min(axis=0), pos.max(axis=0)
     size = (hi - lo).max() * (1 + 2 * domain_padding) + 1e-12
     h = size / grid_size
@@ -69,21 +66,10 @@ def compute_accelerations_p3m(
     if alpha is None:
         alpha = P3M_ALPHA_RCUT / r_cut
 
-    # --- 2) cloud-in-cell mass assignment ---
     rho = cic_deposit(pos0, m, grid_size, h)
-    if SHOW_P3M_3D_GRID:
-        plot_volume(rho, 'rho')
-
-    # --- 3) long-range potential, open boundaries by zero padding ---
     phi = poisson_open_boundary_fft(rho, G=G, h=h, alpha=alpha)
-    if SHOW_P3M_3D_GRID:
-        plot_volume(phi, 'phi')
-
-    # --- 4) acceleration on the grid, 5) interpolated back to the bodies ---
     a_grid = np.ascontiguousarray(np.stack(gradient_central(phi, h=h), axis=-1))
     acc = cic_interpolate(a_grid, pos0, grid_size, h)
-
-    # --- 6) short-range pairs ---
     return acc + short_range_pp_acceleration(pos0, m, G, tolerance, r_cut, alpha)
 
 
@@ -211,27 +197,9 @@ def short_range_pp_acceleration(pos0, masses, G, tolerance, r_cut, alpha):
                         order, cell_start, cell_count, nc)
 
 
-def plot_volume(volume, title: str = ''):
-    N = volume.shape[0]
-    volume = np.abs(volume)
-    volume = (volume - np.min(volume)) / (np.max(volume) - np.min(volume))
-    fig = plt.figure(figsize=(10, 10))
-    ax = fig.add_subplot(projection="3d")
-    space = np.array([*product(range(N), range(N), range(N))])  # all grid points
-    scat = ax.scatter(space[:, 0], space[:, 1], space[:, 2], s=volume * 50)
-    fig.colorbar(scat, ax=ax)
-    ax.set_xlabel('X')
-    ax.set_ylabel('Y')
-    ax.set_zlabel('Z')
-    plt.suptitle(f'Grid Density of {title}', fontsize=14, fontweight='bold')
-    plt.show()
-
-
 def calculate_forces(positions, masses, G=G, tolerance=DEFAULT_INTEGRATOR_ARGS['tolerance'], grid_size=GRID_SIZE,
                      softening=0.0, **kwargs):
-    """
-    Calculate gravitational accelerations with P3M; kwargs: domain_padding, r_cut, alpha.
-    """
+    """Accelerations with P3M; kwargs: domain_padding, r_cut, alpha (see compute_accelerations_p3m)."""
     if softening:
         raise NotImplementedError("p3m does not support softening yet")
     if masses.ndim == 2:

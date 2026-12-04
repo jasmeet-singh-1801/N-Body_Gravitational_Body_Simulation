@@ -92,19 +92,20 @@ def consult_scenario(scenario_name="figure-8", time_steps=1000):
     return n_vars, n_mass, integrator_args
 
 
-def _scenario_field(scenario_name, field):
+def scenario_field(scenario_name, field):
+    """One field of a scenario as stored in the asset files, or None."""
     sc = _find(resolve_name(scenario_name))
     return None if sc is None else sc.get(field)
 
 
 def body_names(scenario_name):
     """Body names stored with a scenario (JPL data), or None."""
-    return _scenario_field(scenario_name, "body_names")
+    return scenario_field(scenario_name, "body_names")
 
 
 def recommended_force_calculator(scenario_name):
     """Force calculator a scenario asks for (e.g. barnes-hut for large galaxies), or None."""
-    return _scenario_field(scenario_name, "force_calculator")
+    return scenario_field(scenario_name, "force_calculator")
 
 
 GROUP_TITLES = {

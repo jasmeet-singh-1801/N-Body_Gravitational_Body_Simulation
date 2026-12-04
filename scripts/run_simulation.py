@@ -100,7 +100,7 @@ def main():
     print(f"scenario={args.scenario} integrator={args.integrator} force={args.force} "
           f"steps={n_vars.shape[3]} {integrator_args}")
 
-    n_vars, hamiltonian, kinetic, potential, jacobian_determinants = simulation.propagate_state(
+    result = simulation.propagate_state(
         n_vars=n_vars,
         n_mass=n_mass,
         G=config.G,
@@ -111,26 +111,24 @@ def main():
         force_calculator=args.force,
         scenario=args.scenario,
         **integrator_args
-    ).values()
+    )
 
-    run_name = args.scenario + '_' + args.integrator + '_' + args.force
-    if args.perturb:
-        run_name = 'perturbed_' + run_name
-    run_name = run_name.replace('-', '_')
+    run_name = f"{'perturbed_' if args.perturb else ''}{args.scenario}_{args.integrator}_{args.force}".replace('-', '_')
 
     if not args.no_plots:
         graphing.create_visualizations(
-            n_vars=n_vars,
+            n_vars=result['n_vars'],
             n_mass=n_mass,
-            hamiltonian=hamiltonian,
-            kinetic_energy=kinetic,
-            potential_energy=potential,
-            jacobian_determinants=jacobian_determinants,
+            hamiltonian=result['hamiltonian'],
+            kinetic_energy=result['kinetic'],
+            potential_energy=result['potential'],
+            jacobian_determinants=result['jacobian_determinants'],
             dt=integrator_args.get("dt", 0.01) * integrator_args.get("save_every", 1),
-            time_steps=n_vars.shape[3],
+            time_steps=result['n_vars'].shape[3],
             run_name=run_name,
             tolerance=integrator_args.get("tolerance", 0.0),
             chosen_integrator=args.integrator,
+            force_calculator=args.force,
             show_plots=not args.no_show,
             animate=not args.no_animate,
             body_names=scenarios.body_names(args.scenario),

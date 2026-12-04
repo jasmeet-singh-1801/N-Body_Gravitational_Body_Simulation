@@ -14,6 +14,8 @@ from numba import njit, prange
 
 from nbody_sim.config import BH_LEAF_SIZE, BH_MAX_DEPTH, BH_REMOVE_NET_FORCE, BH_THETA
 
+PARALLEL_MIN_BODIES = 500  # below this the tree walk runs on one thread
+
 
 @njit(cache=True)
 def _octant(p, c):
@@ -45,6 +47,30 @@ def _new_node(geom, child, first, count, depth, n_nodes, cx, cy, cz, half, d):
 
 
 @njit(cache=True)
+def _child(geom, child, first, count, depth, n_nodes, node, o):
+    """Index of child o of node, created if it does not exist yet."""
+    if child[node, o] == -1:
+        h = 0.5 * geom[node, 3]
+        cx = geom[node, 0] + (h if o & 1 else -h)
+        cy = geom[node, 1] + (h if o & 2 else -h)
+        cz = geom[node, 2] + (h if o & 4 else -h)
+        geom, child, first, count, depth, n_nodes = _new_node(
+            geom, child, first, count, depth, n_nodes, cx, cy, cz, h, depth[node] + 1)
+        child[node, o] = n_nodes - 1
+    return child[node, o], geom, child, first, count, depth, n_nodes
+
+
+@njit(cache=True)
+def _grow(leaf, size):
+    """leaf flags extended to size entries; new nodes start as leaves."""
+    if leaf.shape[0] >= size:
+        return leaf
+    grown = np.ones(size, dtype=np.bool_)
+    grown[:leaf.shape[0]] = leaf
+    return grown
+
+
+@njit(cache=True)
 def build_tree(pos, masses, lo, hi, leaf_size, max_depth):
     """
     Octree as flat arrays. geom: (centre x, y, z, half side); child: 8 child indices or -1;
@@ -69,10 +95,7 @@ def build_tree(pos, masses, lo, hi, leaf_size, max_depth):
     for b in range(n):
         node = 0
         while True:
-            if leaf.shape[0] < geom.shape[0]:
-                l2 = np.ones(geom.shape[0], dtype=np.bool_)
-                l2[:leaf.shape[0]] = leaf
-                leaf = l2
+            leaf = _grow(leaf, geom.shape[0])
             if leaf[node]:
                 if count[node] < leaf_size or depth[node] >= max_depth:
                     nxt[b] = first[node]
@@ -86,36 +109,16 @@ def build_tree(pos, masses, lo, hi, leaf_size, max_depth):
                 count[node] = 0
                 while moving != -1:
                     following = nxt[moving]
-                    o = _octant(pos[moving], geom[node, :3])
-                    if child[node, o] == -1:
-                        h = 0.5 * geom[node, 3]
-                        cx = geom[node, 0] + (h if o & 1 else -h)
-                        cy = geom[node, 1] + (h if o & 2 else -h)
-                        cz = geom[node, 2] + (h if o & 4 else -h)
-                        geom, child, first, count, depth, n_nodes = _new_node(
-                            geom, child, first, count, depth, n_nodes, cx, cy, cz, h, depth[node] + 1)
-                        child[node, o] = n_nodes - 1
-                    c = child[node, o]
+                    c, geom, child, first, count, depth, n_nodes = _child(
+                        geom, child, first, count, depth, n_nodes, node, _octant(pos[moving], geom[node, :3]))
                     nxt[moving] = first[c]
                     first[c] = moving
                     count[c] += 1
                     moving = following
                 continue
-            o = _octant(pos[b], geom[node, :3])
-            if child[node, o] == -1:
-                h = 0.5 * geom[node, 3]
-                cx = geom[node, 0] + (h if o & 1 else -h)
-                cy = geom[node, 1] + (h if o & 2 else -h)
-                cz = geom[node, 2] + (h if o & 4 else -h)
-                geom, child, first, count, depth, n_nodes = _new_node(
-                    geom, child, first, count, depth, n_nodes, cx, cy, cz, h, depth[node] + 1)
-                child[node, o] = n_nodes - 1
-            node = child[node, o]
-
-    if leaf.shape[0] < geom.shape[0]:
-        l2 = np.ones(geom.shape[0], dtype=np.bool_)
-        l2[:leaf.shape[0]] = leaf
-        leaf = l2
+            node, geom, child, first, count, depth, n_nodes = _child(
+                geom, child, first, count, depth, n_nodes, node, _octant(pos[b], geom[node, :3]))
+    leaf = _grow(leaf, geom.shape[0])
 
     # mass and centre of mass, children before parents (reverse index order)
     moments = np.zeros((n_nodes, 4))
@@ -169,9 +172,6 @@ def tree_order(child, first, nxt, leaf, n_bodies):
                     stack[top] = child[node, c]
                     top += 1
     return order, start, count
-
-
-PARALLEL_MIN_BODIES = 500  # below this the tree walk runs on one thread
 
 
 @njit(cache=True)

@@ -6,6 +6,9 @@ Barnes-Hut tree code and a P3M solver for larger N, and plots and animations of 
 A report (`docs/report/report.pdf`) compares the results with exact solutions and known physics, and a
 study measures how stable the solar system is over 50 million years.
 
+It is meant for readers who want to see how integrators, force methods and chaos measurements behave in
+practice, and assumes Newtonian mechanics and basic numerical methods (time stepping, convergence order).
+
 ## Results
 
 - Velocity Verlet converges with order 2 against the exact Kepler orbit, and the Euler and Lagrange
@@ -15,8 +18,10 @@ study measures how stable the solar system is over 50 million years.
 - The periods of Europa, Ganymede, Callisto, Rhea and Titan in the moons scenario agree with the
   observed ones to 0.1%.
 - Solar system over 50 million years (Wisdom-Holman, 4-day step): the orbits stay bounded, Mercury's
-  eccentricity reaches 0.26 and the energy error stays below 6e-8. The Lyapunov time is not settled yet:
-  runs with general relativity and a 2-day step are next.
+  eccentricity reaches 0.26 and the energy error stays below 6e-8. MEGNO stays at 2 (no chaos visible) with
+  a 4-day step (with and without general relativity) and a 2-day step (with it); an 8-day step is numerically chaotic (MEGNO 125).
+  This does not rule out the published Lyapunov time of about 5 Myr: the orbital shear of the tangent vector
+  hides it until about 110 Myr. Its secular part (eccentricity and orbit normal) is still at 2 after 15 Myr.
 
 ## Origin
 
@@ -77,6 +82,7 @@ encounters are not the physics of interest. P3M does not support it yet.
   Lagrange) solutions
 - Largest Lyapunov exponent from the tangent map of Wisdom-Holman, checked
   against complex-step derivatives; long runs continue from checkpoints
+- MEGNO chaos indicator of the full tangent vector and of its secular part
 - Plots and animations add a zoomed panel for a moon around its planet (found
   automatically: inside the planet's Hill radius), e.g. the Moon around Earth
 
@@ -89,6 +95,9 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
 ```
+
+`requirements.txt` pins the exact versions the tests last passed with
+(`pip install -r requirements.txt && pip install -e . --no-deps`).
 
 Saving animations as MP4 needs `ffmpeg`. Without it, a GIF is written instead.
 
@@ -115,6 +124,17 @@ python scripts/run_simulation.py -s disk-galaxy-200 -f numba --softening 0.05 --
 Options that are not given fall back to the defaults in
 `src/nbody_sim/config.py`.
 
+A run of the figure-8 orbit (`--no-show --no-animate`) prints:
+
+```
+scenario=figure-8 integrator=velocity-verlet force=numba steps=1001 {'dt': 0.0063259, 'save_every': 1, 'tolerance': 1e-12}
+  Running Velocity Verlet...
+[OK] Saved numerical results to: outputs/results/figure_8_velocity_verlet_numba.npz
+[1/5] Initial system configuration
+...
+Figures saved to outputs/plots/figure_8_velocity_verlet_numba
+```
+
 Scenario names were changed to one style (e.g. `inner-planets-2024-02-01`,
 `star-3planets-moon`); the old names (`inner_solar_system_20240201`,
 `sun-4planet-1moon`, ...) are still accepted.
@@ -127,9 +147,11 @@ Other scripts:
 | `scripts/run_validation.py` | Compare velocity Verlet with the analytic solutions, including a convergence study |
 | `scripts/jacobian_error_analysis.py` | Finite-difference error of the Jacobian determinant against the step size, and phase-space volume per integrator |
 | `scripts/benchmark_force_calculators.py` | Time the force calculators for small N |
+| `scripts/check_scenarios.py` | Run every scenario and check energy, momentum, angular momentum and (periodic orbits) closure |
 | `scripts/scaling_study.py` | Cost against N up to 100000 with fitted slopes, Barnes-Hut accuracy against theta |
 | `scripts/fetch_jpl_scenarios.py` | Download solar system initial conditions from JPL Horizons |
 | `scripts/stability_study.py` | Largest Lyapunov exponent of the solar system against small perturbations (Benettin method, Wisdom-Holman; `--gr` for general relativity) |
+| `scripts/chaos_indicators.py` | MEGNO of every saved stability run (full tangent vector and secular part) |
 | `scripts/export_web.py` | Export runs, report numbers and figures to the portfolio site |
 | `scripts/generate_galaxy_disk.py` | Generate the disk galaxy: exponential disk, Toomre-stable random velocities, centre-of-mass frame |
 
@@ -210,3 +232,12 @@ docs/report/             report, figures and the script that makes them
   `save_every` to store only every n-th state.
 - The Jacobian diagnostic is expensive for many bodies or long runs. It can be
   turned off with `SKIP_JACOBIAN_COMPUTATION` in `config.py`.
+
+## Contributing and contact
+
+Bug reports and questions are welcome as GitHub issues. For larger changes, please open an issue first.
+Before a pull request, run `pytest` and `ruff check .` (see [Tests](#tests)).
+
+## License
+
+No license has been chosen yet, so the code may be read but not reused without permission.

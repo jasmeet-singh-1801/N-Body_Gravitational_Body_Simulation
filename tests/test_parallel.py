@@ -37,7 +37,7 @@ def test_numba_matches_loop_based(eps):
     assert np.abs(a - b).max() < 1e-12 * np.abs(b).max()
 
 
-def test_numba_accepts_column_masses_and_lists():
+def test_numba_accepts_column_masses():
     pos = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
     a = get_force_calculator("numba")(pos, np.array([[1.0], [2.0]]), 1.0, 1e-12)
     assert a[0, 0] == pytest.approx(2.0)

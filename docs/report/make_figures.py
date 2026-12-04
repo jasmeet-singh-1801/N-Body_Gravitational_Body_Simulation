@@ -1209,7 +1209,7 @@ def false_chaos():
     years = t * unit_days / 365.25
     fig, ax = plt.subplots(figsize=(6, 3.6))
     for f, label in [(stability.lyapunov_benettin, "two nearby orbits"), (stability.lyapunov_variational, "tangent vector")]:
-        lam, _ = f(m2, s2, dev, n, steps, dt)
+        lam = f(m2, s2, dev, n, steps, dt)[0]
         log_sum = lam * t
         ax.plot(years / 1000, log_sum, label=label)
         num("falseLogSum" if f is stability.lyapunov_benettin else "tangentLogSum", log_sum[-1], ".1f")

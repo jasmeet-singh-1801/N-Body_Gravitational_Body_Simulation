@@ -10,7 +10,6 @@ Usage:
     python scripts/check_scenarios.py figure-8 dragonfly
 """
 import csv
-import json
 import sys
 import time
 from pathlib import Path
@@ -45,10 +44,7 @@ def check(name):
         L0 = np.linalg.norm(L[:, 0])
         row["angular_momentum"] = np.linalg.norm(L - L[:, :1], axis=0).max() / L0 if L0 > 1e-12 else np.nan
 
-    raw = {}
-    for path in config.ASSETS_DIR.glob("*.json"):
-        raw.update(json.loads(path.read_text())["scenarios"])
-    if "period" in raw.get(name, {}):
+    if scenarios.scenario_field(name, "period") is not None:
         x = out.reshape(-1, out.shape[-1])
         row["closure"] = np.linalg.norm(x[:, -1] - x[:, 0]) / np.linalg.norm(x[:, 0])
     else:

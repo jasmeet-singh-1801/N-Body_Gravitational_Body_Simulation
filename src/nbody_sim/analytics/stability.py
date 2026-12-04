@@ -1,11 +1,20 @@
 """
 Tools for the stability study of the solar system: combine bodies, perturb initial data, osculating
-orbital elements and the largest Lyapunov exponent.
+orbital elements, the largest Lyapunov exponent and MEGNO.
 
 States are (N, 2, 3) arrays [body, position / momentum, xyz] like one column of n_vars.
 """
+import os
+
 import numpy as np
 
+from nbody_sim.integrators.compiled import verlet_direct
+from nbody_sim.integrators.wisdom_holman import (
+    _advance_tangent,
+    from_democratic,
+    to_democratic,
+    wisdom_holman_integrator,
+)
 from nbody_sim.utils import to_com_frame
 
 
@@ -75,9 +84,6 @@ def phase_distance(a, b, masses):
 
 
 def _advance(state, masses, steps, dt, tolerance, integrator="wisdom-holman"):
-    from nbody_sim.integrators.compiled import verlet_direct
-    from nbody_sim.integrators.wisdom_holman import wisdom_holman_integrator
-
     n_vars = np.zeros(state.shape + (2,))
     n_vars[..., 0] = state
     if integrator == "wisdom-holman":
@@ -118,6 +124,45 @@ def lyapunov_benettin(masses, state, deviation, n_intervals, steps_per_interval,
     return lam, refs
 
 
+def secular_deviation(Q, P, dQ, dP, m_planets, m_central):
+    """
+    Size of a tangent vector (dQ, dP) in the eccentricity vector e and orbit normal h / |h| of each planet,
+    shape (planets,). Democratic coordinates as in wisdom_holman (heliocentric Q, barycentric P), osculating
+    heliocentric orbits with mu = G (m_central + m). Moving along a Kepler orbit changes neither, so the
+    linear orbital shear that dominates the full tangent vector is not counted here.
+    """
+    mi = m_planets[:, None]
+    r, v = Q, P / mi + P.sum(0) / m_central
+    dr, dv = dQ, dP / mi + dP.sum(0) / m_central
+    h, dh = np.cross(r, v), np.cross(dr, v) + np.cross(r, dv)
+    rn = np.linalg.norm(r, axis=1)[:, None]
+    de = (np.cross(dv, h) + np.cross(v, dh)) / (m_central + mi) - dr / rn + r * np.sum(r * dr, 1)[:, None] / rn**3
+    hn = np.linalg.norm(h, axis=1)[:, None]
+    dn = dh / hn - h * np.sum(h * dh, 1)[:, None] / hn**3
+    return np.sqrt(np.sum(de * de, 1) + np.sum(dn * dn, 1))
+
+
+def megno(t, log_growth):
+    """
+    MEGNO of Cincotta & Simo, A&AS 147, 205 (2000), from the log of the size of a tangent vector:
+    Y(t) = (2 / t) int_0^t s dL/ds ds and its running mean <Y>(t) = (1 / t) int_0^t Y ds, with L = ln|delta|.
+    Limits: |delta| bounded -> <Y> -> 0, |delta| ~ t (shear) -> 2, |delta| ~ exp(lambda t)
+    -> lambda t / 2, so 2 + lambda t / 2 when both are present. Only differences of L enter, so the series can
+    start at any value. The integrals start at t[0] (0 for a tangent vector started at size 1; a later start
+    leaves out a part that decays like t[0] / t). Trapezoidal rule, so L must change little between samples.
+    Returns Y and <Y>, shape of t, both 0 at t[0].
+    """
+    t = np.asarray(t, dtype=float)
+    log_growth = np.asarray(log_growth, dtype=float)
+    weighted = np.concatenate([[0.0], np.cumsum(0.5 * (t[1:] + t[:-1]) * np.diff(log_growth))])
+    y = np.zeros_like(t)
+    y[1:] = 2 * weighted[1:] / t[1:]
+    area = np.concatenate([[0.0], np.cumsum(0.5 * (y[1:] + y[:-1]) * np.diff(t))])
+    mean = np.zeros_like(t)
+    mean[1:] = area[1:] / t[1:]
+    return y, mean
+
+
 def lyapunov_variational(masses, state, deviation, n_intervals, steps_per_interval, dt, tolerance=1e-12,
                          checkpoint=None, checkpoint_every=1000, progress=None, gr=0.0):
     """
@@ -127,16 +172,17 @@ def lyapunov_variational(masses, state, deviation, n_intervals, steps_per_interv
     (lyapunov_benettin) fail for fast planets like Mercury: their round-off differences in the semi-major
     axis add up like a random walk and the orbital shear stretches them, which looks like exponential
     growth even for a single planet. The tangent vector has round-off only relative to itself.
-    Distance: heliocentric positions and velocities of the planets. Same returns as lyapunov_benettin.
+    Distance: heliocentric positions and velocities of the planets. Returns lam and refs as lyapunov_benettin,
+    and secular (n_intervals, planets): ln of the size of the unnormalised tangent vector in e and h / |h|
+    of each planet (secular_deviation). The full vector grows like t from the shear alone, ln(t / period)
+    is about 21 for Mercury at 50 Myr, which hides a Lyapunov time of 5 Myr until about 100 Myr.
+    The secular part has no orbital shear, but regular motion still grows it like ln t (the secular frequencies
+    depend on the initial data), far slower than the full vector; chaos adds t / tau.
     checkpoint: file for the full state every checkpoint_every intervals; if it exists (same run parameters)
     the run continues from it, with the same result as without the interruption.
     progress(intervals_done, lam): called after every checkpoint.
     gr: relativistic term of wisdom_holman (3 (G m_sun)^2 / c^2 in model units, 0 = Newtonian).
     """
-    import os
-
-    from nbody_sim.integrators.wisdom_holman import _advance_tangent, from_democratic, to_democratic
-
     m = np.asarray(masses, dtype=float).ravel()
     c = int(np.argmax(m))
     others = np.ascontiguousarray(np.delete(m, c))
@@ -154,6 +200,7 @@ def lyapunov_variational(masses, state, deviation, n_intervals, steps_per_interv
     lam = np.empty(n_intervals)
     refs = np.empty((n_intervals + 1,) + state.shape)
     refs[0] = state
+    secular = np.empty((n_intervals, len(others)))
     log_sum = 0.0
     start = 0
     params = np.array([n_intervals, steps_per_interval, dt, tolerance, *m, *state.ravel(), *deviation.ravel()]
@@ -165,11 +212,12 @@ def lyapunov_variational(masses, state, deviation, n_intervals, steps_per_interv
             Q, P, dQ, dP = (np.ascontiguousarray(ck[k]) for k in ("Q", "P", "dQ", "dP"))
             log_sum, start = float(ck["log_sum"]), int(ck["done"])
             lam[:start], refs[:start + 1] = ck["lam"], ck["refs"]
+            secular[:start] = ck["secular"] if "secular" in ck else np.nan  # checkpoint written before secular
 
     def save(done):
         tmp = f"{checkpoint}.tmp.npz"
         np.savez(tmp, params=params, Q=Q, P=P, dQ=dQ, dP=dP, log_sum=log_sum, done=done,
-                 lam=lam[:done], refs=refs[:done + 1])
+                 lam=lam[:done], refs=refs[:done + 1], secular=secular[:done])
         os.replace(tmp, checkpoint)  # a crash during the write leaves the previous checkpoint intact
 
     for k in range(start, n_intervals):
@@ -179,6 +227,7 @@ def lyapunov_variational(masses, state, deviation, n_intervals, steps_per_interv
         dQ /= growth
         dP /= growth
         lam[k] = log_sum / ((k + 1) * steps_per_interval * dt)
+        secular[k] = log_sum + np.log(secular_deviation(Q, P, dQ, dP, others, m[c]))
         t = (k + 1) * steps_per_interval * dt
         q, p = from_democratic(Q, P, m, c, x_cm + v_cm * t, v_cm)
         refs[k + 1, :, 0], refs[k + 1, :, 1] = q, p
@@ -187,4 +236,4 @@ def lyapunov_variational(masses, state, deviation, n_intervals, steps_per_interv
                 save(k + 1)
             if progress is not None:
                 progress(k + 1, lam[k])
-    return lam, refs
+    return lam, refs, secular

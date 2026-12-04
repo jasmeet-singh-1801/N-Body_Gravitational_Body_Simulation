@@ -7,7 +7,6 @@ from .error_analysis import (
 )
 from .three_body import (
     EquilateralTriangleSolution,
-    EquilaterTriangleSolution,
     EulerCollinearSolution,
     TwoFixedCentersSolution,
 )
@@ -15,7 +14,6 @@ from .two_body import TwoBodySolution
 
 __all__ = [
     'EquilateralTriangleSolution',
-    'EquilaterTriangleSolution',
     'EulerCollinearSolution',
     'TwoBodySolution',
     'TwoFixedCentersSolution',

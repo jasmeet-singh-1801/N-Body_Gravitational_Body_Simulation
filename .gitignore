@@ -12,7 +12,6 @@ outputs/
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
-P3M_Presentation.ipynb
 
 # LaTeX build files
 docs/report/*.aux

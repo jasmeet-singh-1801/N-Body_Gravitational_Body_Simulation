@@ -9,6 +9,7 @@ from nbody_sim.integrators import (
     velocity_verlet_integrator,
     wisdom_holman_integrator,
 )
+from nbody_sim.utils import save_results_npz
 
 INTEGRATORS = {
     "explicit-euler": {"func": explicit_euler_integrator, "name": "Explicit Euler"},
@@ -60,7 +61,9 @@ def total_energy(n_vars, n_mass, time_steps, G=1, softening=0.0):
     return hamiltonian, kinetic_energy, potential_energy
 
 
-def calculate_jacobian_determinant_in_time(integrator_func, n_bodies, time_steps, dt, initial_state=None, masses=None, G=1.0, perturbation=1e-5, tolerance=1e-12, force_calculator=FORCE_CALCULATOR, softening=0.0, central=True, frozen_bodies=None, save_every=1):
+def calculate_jacobian_determinant_in_time(integrator_func, n_bodies, time_steps, dt, initial_state=None, masses=None,
+                                           G=1.0, perturbation=1e-5, tolerance=1e-12, force_calculator=FORCE_CALCULATOR,
+                                           softening=0.0, central=True, frozen_bodies=None, save_every=1):
     """
     det of the one-step Jacobian d(x_{t+1})/d(x_t) along the trajectory, by finite differences.
     The product over all steps is the change of phase-space volume (1 for symplectic integrators).
@@ -68,7 +71,7 @@ def calculate_jacobian_determinant_in_time(integrator_func, n_bodies, time_steps
     central differences with relative step 1e-5 by default: error O(h^2) + O(eps/h).
     forward differences with 1e-8 were dominated by round-off (~1e-8 per step).
     """
-    dim = 6 * n_bodies # 6 df per body (3 pos + 3 mom)
+    dim = 6 * n_bodies
 
     m = masses if masses is not None else np.ones(n_bodies)
 
@@ -133,14 +136,14 @@ def propagate_state(
     scenario: str | None = None,
 ) -> dict:
     """
-    Propagate the system state with specified integrator and return results.
-    Integrator, force calculator and scenario name default to config.
+    Run the integrator on n_vars (column 0 = initial state) and compute the energies and, if affordable,
+    the phase-space volume. Integrator, force calculator and scenario name default to config.
     """
     integrator_name = integrator_name or config.CHOSEN_INTEGRATOR
     force_calculator = force_calculator or config.FORCE_CALCULATOR
-    integrator = INTEGRATORS.get(integrator_name, None)
+    integrator = INTEGRATORS.get(integrator_name)
     if integrator is None:
-        raise ValueError(f"Unknown integrator: {integrator_name}. Valid options are: {list(INTEGRATORS.keys())}")
+        raise ValueError(f"Unknown integrator: {integrator_name}. Valid options are: {list(INTEGRATORS)}")
 
     time_steps = n_vars.shape[3]
 
@@ -159,10 +162,8 @@ def propagate_state(
         save_every=save_every,
     )
 
-    h, k, p = total_energy(
-        n_vars_out, n_mass, time_steps, G, softening
-    )
-    jacobian_determinants = None  # not computed
+    h, k, p = total_energy(n_vars_out, n_mass, time_steps, G, softening)
+    jacobian_determinants = None
     if not skip_jacobian and len(n_mass) > config.JACOBIAN_MAX_BODIES:
         print(f"  Jacobian skipped: {len(n_mass)} bodies > JACOBIAN_MAX_BODIES ({config.JACOBIAN_MAX_BODIES})")
         skip_jacobian = True
@@ -171,50 +172,43 @@ def propagate_state(
         print(f"  Jacobian skipped: {work:.1e} integrator steps > JACOBIAN_MAX_WORK ({config.JACOBIAN_MAX_WORK:.0e})")
         skip_jacobian = True
     if not skip_jacobian:
-        try:
-            initial_state = n_vars_out[:, :, :, 0]
-            jacobian_determinants = calculate_jacobian_determinant_in_time(
-                integrator_func=integrator['func'],
-                n_bodies=len(n_mass),
-                time_steps=time_steps,
-                dt=dt,
-                tolerance=tolerance,
-                initial_state=initial_state,
-                masses=n_mass,
-                G=G,
-                softening=softening,
-                force_calculator=force_calculator,
-                frozen_bodies=frozen_bodies,
-                save_every=save_every,
-            )
-        except Exception as e:
-            print(f"Warning: Jacobian determinant computation failed: {e}")
+        initial_state = n_vars_out[:, :, :, 0]
+        jacobian_determinants = calculate_jacobian_determinant_in_time(
+            integrator_func=integrator['func'],
+            n_bodies=len(n_mass),
+            time_steps=time_steps,
+            dt=dt,
+            tolerance=tolerance,
+            initial_state=initial_state,
+            masses=n_mass,
+            G=G,
+            softening=softening,
+            force_calculator=force_calculator,
+            frozen_bodies=frozen_bodies,
+            save_every=save_every,
+        )
 
     if save_results:
-        try:
-            from nbody_sim.utils import save_results_npz
-            run_scenario = scenario or config.DEFAULT_SCENARIO
-            if is_perturbed:
-                run_scenario = 'perturbed_' + run_scenario
-            save_results_npz(
-                out_dir=config.OUTPUT_DIR,
-                run_scenario=run_scenario,
-                integrator=integrator_name,
-                force_calculator=force_calculator,
-                dt=dt * save_every,
-                save_every=save_every,
-                G=G,
-                tolerance=tolerance,
-                softening=softening,
-                n_mass=n_mass,
-                n_vars=n_vars_out,
-                hamiltonian=h,
-                kinetic_energy=k,
-                potential_energy=p,
-                jacobian_determinants=jacobian_determinants
-            )
-        except Exception as e:
-            print(f"Warning: failed to save results: {e}")
+        run_scenario = scenario or config.DEFAULT_SCENARIO
+        if is_perturbed:
+            run_scenario = 'perturbed_' + run_scenario
+        save_results_npz(
+            out_dir=config.OUTPUT_DIR,
+            run_scenario=run_scenario,
+            integrator=integrator_name,
+            force_calculator=force_calculator,
+            dt=dt * save_every,
+            save_every=save_every,
+            G=G,
+            tolerance=tolerance,
+            softening=softening,
+            n_mass=n_mass,
+            n_vars=n_vars_out,
+            hamiltonian=h,
+            kinetic_energy=k,
+            potential_energy=p,
+            jacobian_determinants=jacobian_determinants,
+        )
 
     return {
         'n_vars': n_vars_out,

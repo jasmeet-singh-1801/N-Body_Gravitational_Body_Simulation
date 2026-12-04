@@ -1,8 +1,7 @@
 import numpy as np
 
 
-class TwoBodySolution():
-
+class TwoBodySolution:
     def find_anomaly(self, M_n, e):
         """Eccentric anomaly E (e < 1) or hyperbolic anomaly H (e > 1) from the mean anomaly M_n, by Newton."""
         if e < 1:
@@ -26,7 +25,8 @@ class TwoBodySolution():
                 H_n = H_new
 
         else:
-            return 0
+            raise ValueError("parabolic orbit (e = 1) has no Kepler anomaly")
+        raise RuntimeError(f"Kepler equation did not converge for M = {M_n}, e = {e}")
 
     def generate_analytical_trajectory(self, time_steps, dt=None, vars_=None, mass=None, **kwargs):
         """

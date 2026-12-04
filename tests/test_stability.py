@@ -114,7 +114,7 @@ def test_single_planet_is_regular_with_tangent_vector():
     dev = stability.perturb(m2, s2, 1e-8, np.random.default_rng(0)) - s2
     steps = round(1000 * 365.25 / 4)
     dt = 4 / 58.13156
-    lam, _ = stability.lyapunov_variational(m2, s2, dev, 40, steps, dt)
+    lam, _, _ = stability.lyapunov_variational(m2, s2, dev, 40, steps, dt)
     log_sum = lam * np.arange(1, 41) * steps * dt
     assert log_sum[-1] - log_sum[9] < 2.5  # ln(4) = 1.4 for regular growth
 
@@ -125,7 +125,7 @@ def test_resumed_run_is_identical(tmp_path):
     dev = np.zeros_like(s)
     dev[1:, 0] = 1e-9
     args = (m, s, dev, 6, 50, 0.01)
-    lam_full, refs_full = stability.lyapunov_variational(*args)
+    lam_full, refs_full, sec_full = stability.lyapunov_variational(*args)
     ck = tmp_path / "run.npz"
 
     class Stop(Exception):
@@ -137,7 +137,83 @@ def test_resumed_run_is_identical(tmp_path):
     with pytest.raises(Stop):
         stability.lyapunov_variational(*args, checkpoint=str(ck), checkpoint_every=2, progress=stop)
     assert ck.exists()
-    lam, refs = stability.lyapunov_variational(*args, checkpoint=str(ck), checkpoint_every=2)
-    assert np.array_equal(lam, lam_full) and np.array_equal(refs, refs_full)
+    lam, refs, sec = stability.lyapunov_variational(*args, checkpoint=str(ck), checkpoint_every=2)
+    assert np.array_equal(lam, lam_full) and np.array_equal(refs, refs_full) and np.array_equal(sec, sec_full)
     with pytest.raises(ValueError, match="other parameters"):
         stability.lyapunov_variational(m, s, dev, 7, 50, 0.01, checkpoint=str(ck))
+
+
+def test_secular_deviation_matches_finite_differences():
+    from nbody_sim.integrators.wisdom_holman import to_democratic
+
+    m, state = _solar()
+    Q, P = to_democratic(state[:, 0], state[:, 1], m, 0)
+    rng = np.random.default_rng(4)
+    dQ, dP = rng.standard_normal(Q.shape), rng.standard_normal(P.shape) * m[1:, None]
+
+    def secular_vectors(Q, P):
+        v = P / m[1:, None] + P.sum(0) / m[0]
+        h = np.cross(Q, v)
+        e = np.cross(v, h) / (m[0] + m[1:, None]) - Q / np.linalg.norm(Q, axis=1)[:, None]
+        return np.hstack([e, h / np.linalg.norm(h, axis=1)[:, None]])
+
+    eps = 1e-7
+    fd = (secular_vectors(Q + eps * dQ, P + eps * dP) - secular_vectors(Q - eps * dQ, P - eps * dP)) / (2 * eps)
+    out = stability.secular_deviation(Q, P, dQ, dP, m[1:], m[0])
+    assert np.allclose(out, np.linalg.norm(fd, axis=1), rtol=1e-6)
+
+
+def test_secular_part_has_no_orbital_shear():
+    # sun and mercury: e and h are constants of the Kepler orbit, so their linearisation stays put while
+    # the full tangent vector grows like t
+    m, state = _solar()
+    m2, s2 = m[[0, 1]], state[[0, 1]].copy()
+    dev = stability.perturb(m2, s2, 1e-8, np.random.default_rng(0)) - s2
+    steps = round(1000 * 365.25 / 4)
+    dt = 4 / 58.13156
+    lam, _, sec = stability.lyapunov_variational(m2, s2, dev, 20, steps, dt)
+    log_sum = lam * np.arange(1, 21) * steps * dt
+    assert log_sum[-1] - log_sum[0] > 2.5  # ln(20) = 3.0
+    assert np.ptp(sec) < 1e-3  # not exactly 0: the jump step makes the map slightly non-Keplerian
+
+
+def test_secular_part_separates_chaotic_and_regular_orbits():
+    # same pairs as above: chaos grows in e and h like in the full vector, the regular pair stays near 0
+    results = {}
+    for a2 in (1.10, 1.8):
+        m, s = _two_planets(a2)
+        dev = np.zeros_like(s)
+        dev[1:, 0] = 1e-9 * np.random.default_rng(0).standard_normal((2, 3))
+        lam, _, sec = stability.lyapunov_variational(m, s, dev, 400, 1000, 0.01)
+        results[a2] = lam[-1] * 4000, sec[-1]
+    chaos_full, chaos_sec = results[1.10]
+    regular_full, regular_sec = results[1.8]
+    assert chaos_sec.min() > 0.9 * chaos_full > 100
+    assert regular_sec.max() < regular_full - 5
+
+
+def test_megno_limits():
+    # exponential: Y = lambda t and <Y> = lambda t / 2, exact for the trapezoidal rule (integrands linear)
+    t = np.linspace(0, 100, 1001)
+    y, mean = stability.megno(t, 0.3 * t)
+    assert np.allclose(y, 0.3 * t, rtol=1e-12, atol=1e-12) and np.allclose(mean, 0.15 * t, rtol=1e-12, atol=1e-12)
+    # linear growth (shear) -> 2, bounded -> 0, a constant offset changes nothing
+    t = np.linspace(0, 1e4, 100001)
+    assert stability.megno(t, np.log1p(t))[1][-1] == pytest.approx(2, abs=0.02)
+    assert abs(stability.megno(t, np.log(2 + np.sin(t)))[1][-1]) < 0.01
+    assert np.allclose(stability.megno(t, np.log1p(t) + 5)[1], stability.megno(t, np.log1p(t))[1])
+
+
+def test_megno_separates_chaotic_and_regular_orbits():
+    # pairs of test_lyapunov_...: regular converges to 2 (shear only), chaos to 2 + lambda t / 2
+    for a2, low, high in ((1.10, 50, None), (1.8, 1.95, 2.05)):
+        m, s = _two_planets(a2)
+        dev = np.zeros_like(s)
+        dev[1:, 0] = 1e-9 * np.random.default_rng(0).standard_normal((2, 3))
+        lam, _, _ = stability.lyapunov_variational(m, s, dev, 400, 1000, 0.01)
+        t = np.arange(401) * 10.0
+        mean = stability.megno(t, np.concatenate([[0], lam * t[1:]]))[1][-1]
+        if high is None:
+            assert mean > low and mean == pytest.approx(2 + lam[-1] * t[-1] / 2, rel=0.15)
+        else:
+            assert low < mean < high

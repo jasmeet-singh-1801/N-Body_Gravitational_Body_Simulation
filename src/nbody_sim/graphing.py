@@ -9,7 +9,6 @@ Systems with many bodies (galaxies) get disk snapshots instead of 3.
 """
 
 from pathlib import Path
-from typing import Optional, Tuple, Union
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -69,11 +68,12 @@ def plot_initial_configuration(
     time_steps: int,
     scenario_name: str = "",
     integrator: str = "",
+    force_calculator: str = FORCE_CALCULATOR,
     G: float = 1.0,
     tolerance: float = 0.05,
-    save_path: Optional[Union[str, Path]] = None,
+    save_path: str | Path | None = None,
     show: bool = True,
-    figsize: Tuple[int, int] = (16, 7)  # Wider figure for better spacing
+    figsize: tuple[float, float] = (16, 7),
 ) -> plt.Figure:
     """Initial positions with velocity arrows (3D), the run parameters and the masses."""
     fig = plt.figure(figsize=figsize)
@@ -82,14 +82,13 @@ def plot_initial_configuration(
 
     ax_left = fig.add_subplot(gs[0, 0], projection='3d')
 
-    positions = n_vars[:, 0, :, 0]  # [n_bodies, 3]
-    momenta = n_vars[:, 1, :, 0]    # [n_bodies, 3]
-    velocities = momenta / n_mass[:, np.newaxis]  # v = p/m
+    positions = n_vars[:, 0, :, 0]
+    velocities = n_vars[:, 1, :, 0] / n_mass[:, np.newaxis]
 
     norm = plt.Normalize(vmin=np.min(n_mass), vmax=np.max(n_mass))
     colors = plt.cm.plasma(norm(n_mass))
 
-    sizes = 100 + 300 * (n_mass / np.max(n_mass))  # Larger for visibility
+    sizes = 100 + 300 * (n_mass / np.max(n_mass))
     scatter = ax_left.scatter(
         positions[:, 0], positions[:, 1], positions[:, 2],
         c=n_mass, cmap='plasma', s=sizes, alpha=0.9,
@@ -101,7 +100,7 @@ def plot_initial_configuration(
     vel_magnitudes = np.linalg.norm(velocities, axis=1)
     max_vel = np.max(vel_magnitudes)
 
-    # Scale arrows to be 30% of position range for visibility
+    # longest arrow 30% of the extent of the system
     arrow_scale = 0.3 * max_pos_range / max_vel if max_vel > 0 else 1.0
 
     # arrows and labels per body are unreadable (and slow) for many bodies
@@ -169,7 +168,7 @@ def plot_initial_configuration(
         ["Parameter", "Value"],
         ["Scenario", scenario_name if len(scenario_name) < 20 else scenario_name[:18] + '...'],
         ["Integrator", integrator],
-        ["Strategy", FORCE_CALCULATOR],
+        ["Force calculator", force_calculator],
         ["Number of bodies", f"{len(n_mass)}"],
         ["Time steps", f"{time_steps}"],
         ["dt", f"{dt:.2e}"],
@@ -179,8 +178,8 @@ def plot_initial_configuration(
     ]
 
     table = ax_params.table(
-        cellText=param_data[1:],  # Data rows
-        colLabels=param_data[0],   # Header row
+        cellText=param_data[1:],
+        colLabels=param_data[0],
         cellLoc='left',
         loc='center',
         colWidths=[0.5, 0.5]
@@ -188,7 +187,7 @@ def plot_initial_configuration(
 
     table.auto_set_font_size(False)
     table.set_fontsize(11)
-    table.scale(1, 1.8)  # Taller rows for readability
+    table.scale(1, 1.8)
 
     for i in range(2):
         cell = table[0, i]
@@ -238,12 +237,9 @@ def plot_initial_configuration(
                 rotation=90,
             )
     else:
-        ax_mass.hist(n_mass, bins = 20,
-            facecolor=plt.cm.plasma(norm(n_mass))
-        )
+        ax_mass.hist(n_mass, bins=20, facecolor=plt.cm.plasma(0.2))
         ax_mass.set_xlabel('Mass', fontweight='bold', fontsize=12)
         ax_mass.set_ylabel('Body Count', fontweight='bold', fontsize=12)
-        ax_mass.set_ylim(0, np.max(n_mass) * 1.3)  # Add space above bars for labels
         ax_mass.set_title('Mass Distribution', fontweight='bold', fontsize=14, pad=15)
         ax_mass.set_axisbelow(True)
 
@@ -349,12 +345,12 @@ def plot_trajectory_and_averages(
     n_mass: np.ndarray,
     dt: float,
     time_steps: int,
-    plane: str = 'xz',  # Default to XZ plane for 2D motion
-    period_estimate: Optional[float] = None,
-    save_path: Optional[Union[str, Path]] = None,
+    plane: str = 'xz',
+    period_estimate: float | None = None,
+    save_path: str | Path | None = None,
     show: bool = True,
-    figsize: Tuple[int, int] = (14, 8),
-    body_names: Optional[list] = None,
+    figsize: tuple[float, float] = (14, 8),
+    body_names: list | None = None,
 ) -> plt.Figure:
     """
     Orbits in one coordinate plane (left) and x(t), y(t), z(t) of every body (right). The time
@@ -365,20 +361,18 @@ def plot_trajectory_and_averages(
     gs = fig.add_gridspec(2, 2, width_ratios=[1.2, 0.8], height_ratios=[1, 1],
                           hspace=0.3, wspace=0.3)
 
-    ax_traj = fig.add_subplot(gs[:, 0])  # Span both rows
+    ax_traj = fig.add_subplot(gs[:, 0])
 
     dim_map = {'xy': (0, 1), 'xz': (0, 2), 'yz': (1, 2)}
     if plane not in dim_map:
-        plane = 'xz'  # Default
-        dim1, dim2 = 0, 2
-    else:
-        dim1, dim2 = dim_map[plane]
+        plane = 'xz'
+    dim1, dim2 = dim_map[plane]
 
     positions = n_vars[:, 0, :, :]
     dim_names = ['x', 'y', 'z']
 
     colors = plt.cm.tab10(np.arange(len(n_mass)) % 10)
-    names =[n.title() for n in body_names] if body_names else [f'Body {i + 1}' for i in range(len(n_mass))]
+    names = [n.title() for n in body_names] if body_names else [f'Body {i + 1}' for i in range(len(n_mass))]
     # heavier bodies drawn on top, so a planet is not hidden under its moon's line
     z = 2 + np.argsort(np.argsort(np.ravel(n_mass))) / len(n_mass)
 
@@ -408,16 +402,14 @@ def plot_trajectory_and_averages(
     time = np.arange(time_steps) * dt
 
     if period_estimate is None:
-
-        # Assumes the main body is at the last index (heliocentric)
         # the last body is usually the outermost one, with the longest period
         period_estimate = determine_window_for_display(n_vars[:, 0, :, :], dt, body_index=len(n_mass) - 1)
 
-    display_mask = time <= period_estimate * 2 if period_estimate is not None else np.full_like(time, True, dtype = bool)
+    display_mask = time <= period_estimate * 2 if period_estimate is not None else np.full(len(time), True)
     display_time = time[display_mask]
 
     for i in range(len(n_mass)):
-        x_pos = positions[i, 0, display_mask]  # <-- Apply the mask to positions
+        x_pos = positions[i, 0, display_mask]
         ax_avg_x.plot(display_time, x_pos, color=colors[i], alpha=0.7, label=names[i], zorder=z[i])
 
     ax_avg_x.set_xlabel('Time', fontweight='bold')
@@ -471,11 +463,7 @@ def plot_trajectory_and_averages(
     return fig
 
 
-def estimate_orbital_period(
-    positions: np.ndarray,
-    dt: float,
-    body_index: int = 0
-) -> Optional[float]:
+def estimate_orbital_period(positions: np.ndarray, dt: float, body_index: int = 0) -> float | None:
     """Period of body_index from the autocorrelation of its x coordinate (first peak after zero lag), or None."""
     pos_x = positions[body_index, 0, :]
     correlation = signal.correlate(pos_x - np.mean(pos_x), pos_x - np.mean(pos_x), mode='same')
@@ -488,9 +476,8 @@ def determine_window_for_display(n_vars: np.ndarray, dt: float, body_index: int)
     """Period of body_index, or of the bodies before it if the run is too short to find one."""
     period_estimate = estimate_orbital_period(n_vars, dt, body_index=body_index)
     if period_estimate is None and body_index > 0:
-        print('The time interval is not sufficient to show a full period for the entire system.')
-        print('Trying to determine the orbital period using the next body')
-        period_estimate = determine_window_for_display(n_vars, dt, body_index = body_index - 1)
+        print(f'  no full period of body {body_index + 1} in this run, trying body {body_index}')
+        period_estimate = determine_window_for_display(n_vars, dt, body_index=body_index - 1)
 
     return period_estimate
 
@@ -499,102 +486,57 @@ def plot_phase_space_analysis(
     n_vars: np.ndarray,
     n_mass: np.ndarray,
     dt: float,
-    save_path: Optional[Union[str, Path]] = None,
+    save_path: str | Path | None = None,
     show: bool = True,
-    figsize: Tuple[int, int] = (12, 10),
-    bodies_per_fig: int = BODIES_PHASE_SPACE
+    figsize: tuple[float, float] = (12, 10),
+    bodies_per_fig: int = BODIES_PHASE_SPACE,
 ) -> None:
-    """Position against velocity of each body, for the coordinates that change; bodies_per_fig bodies per figure."""
+    """
+    Position against velocity of each body, for the coordinates that change. Up to bodies_per_fig bodies
+    per figure; with more bodies the figures go to 04_phase_space/ next to save_path and only the first
+    is shown.
+    """
     positions = n_vars[:, 0, :, :]
-
-    active_dims = []
     dim_names = ['x', 'y', 'z']
-    for dim in range(3):
-        variation = np.max(positions[:, dim, :]) - np.min(positions[:, dim, :])
-        if variation > 1e-10:
-            active_dims.append(dim)
-
+    active_dims = [d for d in range(3) if np.ptp(positions[:, d, :]) > 1e-10]
+    time = np.arange(n_vars.shape[3]) * dt
     n_bodies = len(n_mass)
-    n_active = len(active_dims)
+    starts = range(0, n_bodies, bodies_per_fig)
 
-    def phase_space(n_bodies:int, n_active:int, figsize:tuple, squeeze:bool=False,
-                    constrained_layout:bool=True, save_index:str=None, save_path:str=save_path, show:bool=True,
-                    starting_body:int = 0):
-        fig, axes = plt.subplots(n_bodies, n_active, figsize=figsize, squeeze=squeeze, constrained_layout=constrained_layout)
-
-        time = np.arange(n_vars.shape[3]) * dt
-        body_array = np.array(range(starting_body, starting_body + n_bodies))
-
-        exit_number = n_mass.shape[0]
-
-        for fig_idx, body_idx in enumerate(body_array):
-
-            if body_idx == exit_number:
-                break
-
-            for ax_idx, dim_idx in enumerate(active_dims):
-                ax = axes[fig_idx, ax_idx]
-
-                pos = n_vars[body_idx, 0, dim_idx, :]
-                vel = n_vars[body_idx, 1, dim_idx, :] / n_mass[body_idx]
-
-                points = ax.scatter(pos, vel, c=time, cmap='viridis',
-                                s=5, alpha=0.6, edgecolors='none')
-
-                ax.plot(pos[0], vel[0], 'go', markersize=8,
-                    markeredgecolor='black', markeredgewidth=0.5, label='Start')
-                ax.plot(pos[-1], vel[-1], 'ro', markersize=8,
-                    markeredgecolor='black', markeredgewidth=0.5, label='End')
-
-                if fig_idx == n_bodies - 1:
-                    ax.set_xlabel(f'Position ({dim_names[dim_idx]})', fontweight='bold')
-                if ax_idx == 0:
-                    ax.set_ylabel(f'Body {body_idx + 1}\nVelocity', fontweight='bold')
-
+    for k, first in enumerate(starts):
+        bodies = range(first, min(first + bodies_per_fig, n_bodies))
+        fig, axes = plt.subplots(len(bodies), len(active_dims), figsize=figsize, squeeze=False,
+                                 constrained_layout=True)
+        for row, body in enumerate(bodies):
+            for col, dim in enumerate(active_dims):
+                ax = axes[row, col]
+                pos = n_vars[body, 0, dim, :]
+                vel = n_vars[body, 1, dim, :] / n_mass[body]
+                points = ax.scatter(pos, vel, c=time, cmap='viridis', s=5, alpha=0.6, edgecolors='none')
+                ax.plot(pos[0], vel[0], 'go', markersize=8, markeredgecolor='black', markeredgewidth=0.5,
+                        label='Start')
+                ax.plot(pos[-1], vel[-1], 'ro', markersize=8, markeredgecolor='black', markeredgewidth=0.5,
+                        label='End')
+                if row == len(bodies) - 1:
+                    ax.set_xlabel(f'Position ({dim_names[dim]})', fontweight='bold')
+                if col == 0:
+                    ax.set_ylabel(f'Body {body + 1}\nVelocity', fontweight='bold')
                 ax.grid(True, alpha=0.3)
 
-        cbar = fig.colorbar(points, ax=axes, shrink=0.9, pad=0.03)
-        cbar.set_label('Time', fontweight='bold')
-        plt.suptitle('Phase Space: Position vs Velocity', fontsize=14, fontweight='bold')
+        fig.colorbar(points, ax=axes, shrink=0.9, pad=0.03).set_label('Time', fontweight='bold')
+        fig.suptitle('Phase Space: Position vs Velocity', fontsize=14, fontweight='bold')
 
         if save_path:
-
-            if save_index is None:
-                save_path = Path(save_path)
-                save_path.parent.mkdir(parents=True, exist_ok=True)
-                plt.savefig(save_path, dpi=150, bbox_inches='tight')
-                print(f"  Phase space plot saved to: {save_path}")
-            else:
-                save_path = save_path.parents[0] / '04_phase_space' / f'04_phase_space_{save_index}.png'
-                save_path.parent.mkdir(parents=True, exist_ok=True)
-                plt.savefig(save_path, dpi=150, bbox_inches='tight')
-                print(f"  Phase space plot saved to: {save_path}")
-
-        if show:
+            path = Path(save_path)
+            if len(starts) > 1:
+                path = path.parent / '04_phase_space' / f'04_phase_space_{k:0{len(str(len(starts)))}d}.png'
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fig.savefig(path, dpi=150, bbox_inches='tight')
+            print(f"  Phase space plot saved to: {path}")
+        if show and k == 0:
             plt.show()
         else:
             plt.close(fig)
-
-    if n_bodies < bodies_per_fig:
-        phase_space(n_bodies, n_active, figsize, squeeze=False, constrained_layout=True, save_index=None, save_path=save_path, show=show)
-    else:
-        n_plots = n_bodies // bodies_per_fig
-        residual = n_bodies % bodies_per_fig
-
-        n_plots += 1 if residual != 0 else 0
-
-        fill_n = len(str(n_plots))
-
-        bodies_array = np.full(n_plots, bodies_per_fig)
-        for index, bodies in enumerate(bodies_array):
-
-            index_txt = str(index).zfill(fill_n)
-            phase_space(bodies, n_active, figsize, squeeze=False, constrained_layout=True,
-                        save_index=index_txt, show=show, starting_body=index * bodies_per_fig)
-
-            show = False
-
-    return None
 
 
 def plot_conservation_laws(
@@ -602,10 +544,10 @@ def plot_conservation_laws(
     kinetic_energy: np.ndarray,
     potential_energy: np.ndarray,
     dt: float,
-    jacobian_determinants: Optional[np.ndarray] = None,
-    save_path: Optional[Union[str, Path]] = None,
+    jacobian_determinants: np.ndarray | None = None,
+    save_path: str | Path | None = None,
     show: bool = True,
-    figsize: Tuple[int, int] = (12, 8)
+    figsize: tuple[float, float] = (12, 8),
 ) -> plt.Figure:
     """
     Kinetic, potential and total energy with the relative energy error, and the phase-space volume
@@ -685,21 +627,20 @@ def create_visualizations(
     hamiltonian: np.ndarray,
     kinetic_energy: np.ndarray,
     potential_energy: np.ndarray,
-    jacobian_determinants: Optional[np.ndarray],
+    jacobian_determinants: np.ndarray | None,
     dt: float,
     time_steps: int,
-    run_name: str = "demo_run",
-    chosen_integrator: str = "Velocity_Verlet",
+    run_name: str = "run",
+    chosen_integrator: str = "velocity-verlet",
+    force_calculator: str = FORCE_CALCULATOR,
     G: float = 1.0,
     tolerance: float = 0.05,
     show_plots: bool = True,
     animate: bool = True,
-    body_names: Optional[list] = None,
+    body_names: list | None = None,
     subtitle: str = "",
 ) -> None:
-    """
-    Create all five plots (and the animation) for one run.
-    """
+    """All figures and the animation of one run, written to PLOT_DIR / run_name and ANIMATION_DIR."""
     many_bodies = len(n_mass) > MANY_BODIES
 
     plot_output_dir = PLOT_DIR / run_name
@@ -713,6 +654,7 @@ def create_visualizations(
         time_steps=time_steps,
         scenario_name=run_name.replace('-', ' ').title(),
         integrator=chosen_integrator,
+        force_calculator=force_calculator,
         G=G,
         tolerance=tolerance,
         save_path=plot_output_dir / "01_initial_configuration.png",

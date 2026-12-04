@@ -118,6 +118,7 @@ def main():
     print(f"runs done in {time.perf_counter() - t0:.0f} s")
 
     lam = np.array([r[0] for r in results]) / unit_years        # per year, (copies, intervals)
+    secular = np.array([r[2] for r in results]) if opts.integrator == "wisdom-holman" else None  # (copies, intervals, planets)
     ref = np.moveaxis(results[0][1], 0, -1)                     # (N, 2, 3, intervals + 1)
     a, e = stability.heliocentric_elements(ref, m)
     h, _, _ = total_energy(ref, m, ref.shape[-1])
@@ -136,7 +137,8 @@ def main():
                                "e_range": [float(e[i].min()), float(e[i].max())]}
                            for i, n in enumerate(names[1:], start=1)}}
     np.savez_compressed(run_dir / "runs.npz", t_years=t_years, masses=m, names=np.array(names),
-                        lam_per_year=lam, reference=ref, a=a, e=e)
+                        lam_per_year=lam, reference=ref, a=a, e=e,
+                        **({"secular_log": secular} if secular is not None else {}))
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2))
     for c in checkpoints:  # the results are saved, the checkpoints are no longer needed
         c.unlink(missing_ok=True)
@@ -144,21 +146,36 @@ def main():
     print(f"max relative energy error {energy_error:.1e}")
     for k in range(opts.copies):
         ratio = lam[k, -1] / lam[k, half]
-        verdict = (f"still falling like 1/t: no chaos seen yet, Lyapunov time longer than about {t_years[-1] / 1e6:.3g} Myr"
+        verdict = ("still falling like 1/t (dominated by orbital shear, see the secular measure)"
                    if ratio < 0.7 else f"levelling off: Lyapunov time about {1 / lam[k, -1] / 1e6:.3g} Myr")
         print(f"copy {k}: lambda = {lam[k, -1] * 1e6:.3g} per Myr, lambda(end) / lambda(half) = {ratio:.2f}"
               f" (regular ~0.5, chaos ~1) -> {verdict}")
+    if secular is not None and t_years[-1] < 2e6:
+        print("secular measure: run too short for a verdict (secular periods reach about 1 Myr), use --years 2e6 or more")
+    elif secular is not None:
+        # growth rate of ln|delta e, delta h| over the second half, largest over the planets. Regular motion grows
+        # like ln t (secular phase shear), rate about ln 2 / (T / 2); chaos with Lyapunov time tau gives 1 / tau
+        # once it is larger than the shear part
+        second = slice(half + 1, None)
+        t_myr = t_years[1:][second] / 1e6
+        regular = np.log(2) / (t_years[-1] / 2e6)
+        print(f"secular measure, growth rate over the second half (regular ~{regular:.3g} per Myr, chaos ~1 / tau):")
+        for k in range(opts.copies):
+            rates = [np.polyfit(t_myr, secular[k, second, i], 1)[0] for i in range(secular.shape[2])]
+            i = int(np.argmax(rates))
+            verdict = "like regular motion" if rates[i] < 3 * regular else "faster than regular: possible chaos"
+            print(f"  copy {k}: {max(rates):.3g} per Myr ({names[i + 1]}) -> {verdict}")
     print(f"{'planet':11s} {'a min':>8s} {'a max':>8s} {'e min':>7s} {'e max':>7s}")
     for n, s in summary["planets"].items():
         print(f"{n:11s} {s['a_range_au'][0]:8.4f} {s['a_range_au'][1]:8.4f} {s['e_range'][0]:7.4f} {s['e_range'][1]:7.4f}")
-    plot(t_years, lam, e, names, run_dir, show=not opts.no_show)
+    plot(t_years, lam, e, names, run_dir, show=not opts.no_show, secular=secular)
     print(f"saved {run_dir}")
 
 
-def plot(t, lam, e, names, run_dir, show):
+def plot(t, lam, e, names, run_dir, show, secular=None):
     import matplotlib.pyplot as plt
 
-    fig, axes = plt.subplots(1, 2, figsize=(13, 4.6))
+    fig, axes = plt.subplots(1, 3 if secular is not None else 2, figsize=(19 if secular is not None else 13, 4.6))
     for k in range(lam.shape[0]):
         axes[0].loglog(t[1:], lam[k] * 1e6, lw=1, label=f"copy {k}")
     ref = lam[:, 0].mean() * 1e6 * t[1] / t[1:]
@@ -173,6 +190,13 @@ def plot(t, lam, e, names, run_dir, show):
     axes[1].set_ylabel("eccentricity")
     axes[1].set_title("Eccentricity of each planet (reference run)")
     axes[1].legend(fontsize=7, ncol=2)
+    if secular is not None:
+        for i, name in enumerate(names[1:]):
+            axes[2].plot(t[1:] / 1e6, secular[0, :, i], lw=0.7, label=name)
+        axes[2].set_xlabel("million years")
+        axes[2].set_ylabel(r"$\ln |\delta e, \delta \hat h|$")
+        axes[2].set_title("Tangent vector in e and orbit normal (copy 0)")
+        axes[2].legend(fontsize=7, ncol=2)
     fig.tight_layout()
     fig.savefig(run_dir / "stability.png", dpi=150)
     if show:

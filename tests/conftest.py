@@ -19,6 +19,7 @@ def position_tol(integrator):
     # verlet is 2nd order, symplectic euler only 1st order
     return {velocity_verlet_integrator: 1e-5, symplectic_euler_integrator: 5e-3}[integrator]
 
+
 @pytest.fixture
 def integrator_args():
     return {
@@ -26,23 +27,17 @@ def integrator_args():
         "dt": 1e-3,
         "tolerance": 1e-12,
         "time_steps": 1000,
-        "force_calculator": "vectorized",   # avoid p3m as it increases runtime dramatically
+        "force_calculator": "vectorized",
         "show_progress": False,
     }
 
+
 @pytest.fixture
 def init_n_vars():
-    """
-    A helper function to convert analytical positions into the n_vars format.
-    """
-    def _converter(n_vars_analytical):
-        pos = n_vars_analytical[:, 0, :, 0]
-        mom = n_vars_analytical[:, 1, :, 0]
-        
-        n_bodies, _, dims, steps = n_vars_analytical.shape
-        n_vars_sim = np.zeros((n_bodies, 2, dims, steps))
-        n_vars_sim[:, 0, :, 0] = pos
-        n_vars_sim[:, 1, :, 0] = mom
-        return n_vars_sim
-    
-    return _converter
+    """Function that keeps only the initial state (column 0) of an exact trajectory."""
+    def initial_only(n_vars_exact):
+        n_vars = np.zeros_like(n_vars_exact)
+        n_vars[..., 0] = n_vars_exact[..., 0]
+        return n_vars
+
+    return initial_only

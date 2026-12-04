@@ -21,8 +21,9 @@ def run():
 
 
 def scenarios_day_per_unit():
-    sc = scenarios._find(SCENARIO)
-    return float(np.sqrt(sc["length_scale"] ** 3 / (config.GRAVITATIONAL_CONSTANT * sc["mass_scale"])) / config.DAY)
+    length = scenarios.scenario_field(SCENARIO, "length_scale")
+    mass = scenarios.scenario_field(SCENARIO, "mass_scale")
+    return float(np.sqrt(length ** 3 / (config.GRAVITATIONAL_CONSTANT * mass)) / config.DAY)
 
 
 @pytest.mark.parametrize("moon", OBSERVED)

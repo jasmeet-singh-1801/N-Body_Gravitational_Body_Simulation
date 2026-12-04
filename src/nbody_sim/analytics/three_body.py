@@ -19,8 +19,7 @@ class EulerCollinearSolution:
             F = -(m[1] + m[2])
             return A*x**5 + B*x**4 + C*x**3 + D*x**2 + E*x + F
 
-        chi = opt.brentq(lambda x: quintic_equation(x, m), 1e-5, 100.0)
-        return chi
+        return opt.brentq(lambda x: quintic_equation(x, m), 1e-5, 100.0)
 
     def generate_analytical_trajectory(self, m, R, G, time_steps, dt, print_info=False):
         chi = self.solve_euler_quintic(m)
@@ -124,7 +123,5 @@ class TwoFixedCentersSolution:
         L1 = np.cross(r1_vec, vel)
         L2 = np.cross(r2_vec, vel)
 
-        return np.dot(L1, L2) + 2 * c * G * ( (m[0] * (pos[0] + c) / r1) - (m[1] * (pos[0] - c) / r2) )
+        return np.dot(L1, L2) + 2 * c * G * (m[0] * (pos[0] + c) / r1 - m[1] * (pos[0] - c) / r2)
 
-
-EquilaterTriangleSolution = EquilateralTriangleSolution  # earlier misspelled name
