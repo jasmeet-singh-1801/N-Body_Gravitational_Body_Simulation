@@ -5,7 +5,7 @@
 Bodies that attract each other by gravity, from a three-body figure-eight to the solar system and a galaxy of
 5000 stars. Written in Python and Numba, and compared with exact solutions and known physics.
 
-**[See the runs in your browser](https://jasmeet-singh-1801.github.io/Portfolio-sim/projects/nbody/)** (3D replays and a live sandbox)
+**[See the runs in your browser](https://jasmeet-singh-1801.github.io/portfolio-jasmeet-singh-simulations/projects/nbody/)** (3D replays and a live sandbox)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/report/figures_dark/big_galaxy.png">
