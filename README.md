@@ -3,8 +3,12 @@
 Numerical simulation of the gravitational N-body problem in Python, with
 symplectic integrators, real solar system initial data from JPL Horizons, a
 Barnes-Hut tree code and a P3M solver for larger N, and plots and animations of the results.
-A report (`docs/report/report.pdf`) compares the results with exact solutions and known physics, and a
+The results are compared with exact solutions and known physics, and a
 study measures how stable the solar system is over 50 million years.
+
+![5000 stars, coloured by their starting angle, wind up into spirals](docs/report/figures/big_galaxy.png)
+
+A disk of 5000 stars (Barnes-Hut forces), coloured by starting angle: the inner part turns faster.
 
 It is meant for readers who want to see how integrators, force methods and chaos measurements behave in
 practice, and assumes Newtonian mechanics and basic numerical methods (time stepping, convergence order).
@@ -14,22 +18,24 @@ practice, and assumes Newtonian mechanics and basic numerical methods (time step
 - Velocity Verlet converges with order 2 against the exact Kepler orbit, and the Euler and Lagrange
   three-body solutions break up as their stability theory predicts.
 - Wisdom-Holman gives Mercury's Newtonian perihelion precession as 525 arcsec per century, the same
-  at a 4-day and a 2-day step; with general relativity it becomes 568 (theory adds 43).
+  at a 4-day and a 2-day step; with general relativity it becomes 568 (theory adds 43). The classical value is
+  532; the angle here is measured in the reference plane and fitted over 1000 years.
 - The periods of Europa, Ganymede, Callisto, Rhea and Titan in the moons scenario agree with the
   observed ones to 0.1%.
 - Solar system over 50 million years (Wisdom-Holman, 4-day step): the orbits stay bounded, Mercury's
   eccentricity reaches 0.26 and the energy error stays below 6e-8. MEGNO stays at 2 (no chaos visible) with
   a 4-day step (with and without general relativity) and a 2-day step (with it); an 8-day step is numerically chaotic (MEGNO 125).
   This does not rule out the published Lyapunov time of about 5 Myr: the orbital shear of the tangent vector
-  hides it until about 110 Myr. Its secular part (eccentricity and orbit normal) is still at 2 after 15 Myr.
+  hides it until about 110 Myr. Its secular part (eccentricity and orbit normal) stays at 2 for Mercury
+  for 25 Myr, then rises to 2.1-3.0 by 50 Myr: a first sign of chaos, not yet a measured exponent.
 
 ## Origin
 
 This started as a team project for a Computational Sciences course at
-Freie Universität Berlin, which I was part of from the start. The state
-presented in the course is tagged
-[`course-submission`](../../tree/course-submission) and was written by the
+Freie Universität Berlin, which I was part of from the start. The team's
+version is tagged [`first-version`](../../tree/first-version) and was written by the
 whole team. Everything after that tag is my own continued work on it.
+Team members who want to be named here are welcome to open an issue.
 
 ## Model
 
@@ -152,8 +158,9 @@ Other scripts:
 | `scripts/fetch_jpl_scenarios.py` | Download solar system initial conditions from JPL Horizons |
 | `scripts/stability_study.py` | Largest Lyapunov exponent of the solar system against small perturbations (Benettin method, Wisdom-Holman; `--gr` for general relativity) |
 | `scripts/chaos_indicators.py` | MEGNO of every saved stability run (full tangent vector and secular part) |
-| `scripts/export_web.py` | Export runs, report numbers and figures to the portfolio site |
+| `scripts/export_web.py` | Export runs, numbers and figures to the portfolio site |
 | `scripts/generate_galaxy_disk.py` | Generate the disk galaxy: exponential disk, Toomre-stable random velocities, centre-of-mass frame |
+| `scripts/reproduce.sh [stages]` | Every run and analysis behind the results, resumable (`checks stability chaos bench report`) |
 
 ## Outputs
 
@@ -174,16 +181,16 @@ nohup python scripts/stability_study.py --years 5e7 --copies 4 --dt-days 4 --gr 
 
 Run the same command again to continue a stopped run from its last checkpoint.
 
-## Report
+## Figures
 
 ```bash
-python docs/report/make_figures.py                       # figures and numbers.tex
-MAKE_FIGURES_DARK=1 python docs/report/make_figures.py   # dark versions for the website
-cd docs/report && latexmk -pdf report.tex
+python docs/report/make_figures.py                       # figures and their numbers
+MAKE_FIGURES_DARK=1 python docs/report/make_figures.py   # dark versions (PNG)
 ```
 
-The report's numbers are never typed by hand: `make_figures.py` writes them to `numbers.tex` and
-`outputs/report_numbers.json`, and the website reads the same file.
+The script needs `ffmpeg`, a git clone with its tags (the old results are recomputed from the tagged first version)
+and, for the stability and MEGNO figures, the saved runs of `scripts/reproduce.sh stability chaos` (about 20 hours).
+`make_figures.py` also writes every number it computes to `outputs/report_numbers.json`, which the website reads.
 
 ## Tests
 
@@ -215,7 +222,7 @@ src/nbody_sim/
     graphing.py          plots
     animation.py         3D animation
 tests/
-docs/report/             report, figures and the script that makes them
+docs/report/             figures and the script that makes them
 ```
 
 ## Known limitations
@@ -240,4 +247,4 @@ Before a pull request, run `pytest` and `ruff check .` (see [Tests](#tests)).
 
 ## License
 
-No license has been chosen yet, so the code may be read but not reused without permission.
+MIT, see [LICENSE](LICENSE).

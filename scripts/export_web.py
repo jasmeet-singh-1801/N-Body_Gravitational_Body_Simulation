@@ -73,7 +73,7 @@ RUNS = [
      "The Sun, all eight planets and the Moon from JPL Horizons, 5 years from 2024-02-01. At this scale the inner planets sit next to the Sun (scroll to zoom in) and the outer ones move slowly: Neptune needs 165 years for one orbit."),
     ("solar-system-moons", "solar-system-moons-2024-02-01", JPL, "velocity-verlet", "numba", None, 1,
      "The planets with the Moon; Jupiter's four Galilean moons, its four small inner moons and Himalia; Saturn's "
-     "eight major moons. 90 days from 2024-02-01 with a step of 3.6 minutes (Metis circles Jupiter in 7 hours). Jupiter has 115 known moons and Saturn 293, but "
+     "eight major moons. 90 days from 2024-02-01 with a step of 3.6 minutes (Metis circles Jupiter in 7 hours). Both planets have many more known moons, but "
      "the others are a few km across and mostly far out on orbits of one to three years: too light to move "
      "anything, and for most no mass is known. The periods agree with the observed ones within 0.2% from Io and "
      "Tethys outwards; the closest moons are up to 1.5% slow, because the planets are point masses here and "
@@ -161,7 +161,7 @@ def time_unit(scenario):
 REPORT_FIGURES = ["galaxy_snapshots.png", "animation_before_after.png", "softening.pdf", "jacobian.pdf", "kepler.pdf",
                   "convergence.pdf", "validation_before_after.png", "fixed_centres.pdf", "jpl_frame.pdf",
                   "barnes_hut.pdf", "big_galaxy.png", "parallel.pdf", "precession.pdf", "false_chaos.pdf",
-                  "euler_instability.pdf"]
+                  "euler_instability.pdf", "megno.png"]
 
 
 def export_report(site):

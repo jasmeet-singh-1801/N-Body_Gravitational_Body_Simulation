@@ -97,11 +97,6 @@ def test_script_rejects_unknown_integrator(tmp_path):
     assert result.returncode != 0 and "invalid choice" in result.stderr
 
 
-def test_script_rejects_unknown_scenario(tmp_path):
-    result = _run_script(tmp_path, "-s", "nope", "--no-plots")
-    assert result.returncode != 0 and "not found" in result.stderr
-
-
 def test_scenario_summaries():
     rows = {r["name"]: r for r in scenarios.scenario_summaries()}
     assert set(rows) == set(scenarios.list_scenarios())
@@ -127,3 +122,18 @@ def test_check_scenarios_script(tmp_path):
     assert result.returncode == 0, result.stderr
     rows = (tmp_path / "outputs" / "checks" / "scenarios.csv").read_text().splitlines()
     assert len(rows) == 3 and rows[1].startswith("figure-8")
+
+
+@pytest.mark.parametrize("option, value", [("--steps", "0"), ("--steps", "1"), ("--dt", "0"), ("--dt", "-0.01"),
+                                           ("--dt", "nan"), ("--softening", "-1"), ("--save-every", "0")])
+def test_impossible_option_is_refused(tmp_path, option, value):
+    out = _run_script(tmp_path, "-s", "figure-8", f"{option}={value}", "--no-show", "--no-plots", "--no-jacobian")
+    assert out.returncode == 2
+    assert option in out.stderr and "Traceback" not in out.stderr
+    assert not (tmp_path / "outputs").exists()
+
+
+def test_unknown_scenario_on_the_command_line(tmp_path):
+    out = _run_script(tmp_path, "-s", "no-such-scenario")
+    assert out.returncode == 2
+    assert "figure-8" in out.stderr and "Traceback" not in out.stderr

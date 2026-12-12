@@ -7,11 +7,23 @@ Examples:
     python scripts/run_simulation.py -s disk-galaxy-200 -f numba --softening 0.05 --no-jacobian
 """
 import argparse
+import math
 
 import numpy as np
 
 from nbody_sim import config, graphing, scenarios, simulation, utils
 from nbody_sim.integrators.registry import list_available
+
+
+def number(kind, low, strict=False):
+    """argparse type: a finite number of at least low (above low if strict)."""
+    def parse(text):
+        value = kind(text)
+        if not math.isfinite(value) or value < low or (strict and value == low):
+            raise argparse.ArgumentTypeError(f"{text} must be {'above' if strict else 'at least'} {low}")
+        return value
+    parse.__name__ = kind.__name__  # argparse names it in "invalid int value"
+    return parse
 
 
 def parse_args():
@@ -22,10 +34,10 @@ def parse_args():
                         choices=available["integrators"])
     parser.add_argument("-f", "--force", choices=available["force_calculators"],
                         help="default: the scenario's recommendation, else config.py")
-    parser.add_argument("--dt", type=float, help="override the scenario time step")
-    parser.add_argument("--steps", type=int, help="override the number of time steps")
-    parser.add_argument("--softening", type=float, help="override the plummer softening")
-    parser.add_argument("--save-every", type=int, help="store only every n-th step (saves memory)")
+    parser.add_argument("--dt", type=number(float, 0, strict=True), help="override the scenario time step")
+    parser.add_argument("--steps", type=number(int, 2), help="override the number of time steps")
+    parser.add_argument("--softening", type=number(float, 0), help="override the plummer softening")
+    parser.add_argument("--save-every", type=number(int, 1), help="store only every n-th step (saves memory)")
     parser.add_argument("--perturb", action="store_true", default=config.ADD_PERTURBATION,
                         help="add a small random perturbation to the initial data")
     parser.add_argument("--no-jacobian", action="store_true", default=config.SKIP_JACOBIAN_COMPUTATION)
@@ -33,7 +45,11 @@ def parse_args():
     parser.add_argument("--no-animate", action="store_true", default=not config.ANIMATE)
     parser.add_argument("--no-show", action="store_true", help="save plots without opening windows")
     parser.add_argument("--list", action="store_true", help="list scenarios, integrators and force calculators")
-    return parser.parse_args()
+    args = parser.parse_args()
+    args.scenario = scenarios.resolve_name(args.scenario)
+    if args.scenario not in scenarios.list_scenarios():
+        parser.error(f"unknown scenario {args.scenario}; choose from {', '.join(scenarios.list_scenarios())}")
+    return args
 
 
 DESCRIPTIONS = {
@@ -44,7 +60,7 @@ DESCRIPTIONS = {
     "vectorized": "direct sum with NumPy, O(N^2)",
     "loop-based": "direct sum with Python loops, slow, for reference",
     "numba": "direct sum compiled with Numba",
-    "p3m": "particle-particle particle-mesh, slow with the current settings, no softening",
+    "p3m": "particle-particle particle-mesh with FFT, slower than barnes-hut here, no softening",
     "barnes-hut": "octree, O(N log N), approximate (theta in config.py), for many bodies",
 }
 
@@ -76,10 +92,9 @@ def main():
         print_list()
         return
 
-    args.scenario = scenarios.resolve_name(args.scenario)
     n_vars, n_mass, integrator_args = scenarios.setup_initial_conditions(args.scenario)
     args.force = args.force or scenarios.recommended_force_calculator(args.scenario) or config.FORCE_CALCULATOR
-    if args.steps:
+    if args.steps is not None:
         resized = np.zeros(n_vars.shape[:3] + (args.steps,))
         resized[..., 0] = n_vars[..., 0]
         n_vars = resized

@@ -13,17 +13,30 @@ __pycache__/
 *.pyc
 .ipynb_checkpoints/
 
-# LaTeX build files
-docs/report/*.aux
-docs/report/*.fdb_latexmk
-docs/report/*.fls
-docs/report/*.log
-docs/report/*.out
-docs/report/*.toc
-docs/report/report.pdf
-docs/report/report.tex
+# report: only the figure script and the PNG figures are kept
+docs/report/report.*
+docs/report/*.tex
+docs/report/figures/*.pdf
 
 # Python build output
 build/
 dist/
 
+# Test and lint caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# notes
+docs/*.md
+notes/
+
+# editors, system files, credentials
+.vscode/
+.idea/
+.DS_Store
+*.swp
+.env
+.env.*
+*.pem
+*.key

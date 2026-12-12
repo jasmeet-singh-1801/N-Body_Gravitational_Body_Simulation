@@ -1,7 +1,7 @@
 """
 Figures and numbers for the report: old results next to new ones.
 
-The integrators are bit-for-bit the same as in the course version, so old results are
+The integrators are bit-for-bit the same as in the first version, so old results are
 recomputed with the current integrator and the old inputs or old methods:
 old scenario files and old animation code are read from git history.
 
@@ -63,7 +63,7 @@ def measured(part, measure):
     path.write_text(json.dumps(data))
     return data
 NUMBERS = {}
-OLD = "course-submission"
+OLD = "first-version"
 OLD_NAMES = {}  # scenario names at that tag (first alias of each name)
 for _old, _new in scenarios.ALIASES.items():
     OLD_NAMES.setdefault(_new, _old)
@@ -133,7 +133,7 @@ def galaxy():
     nv_old = np.zeros((len(m_old), 2, 3, 1))
     nv_old[:, 0, :, 0] = old["initial_positions"]
     nv_old[:, 1, :, 0] = old["initial_momenta"]
-    out_old = run(nv_old, m_old, 1001, 0.01)  # course defaults: dt = 0.01, no softening
+    out_old = run(nv_old, m_old, 1001, 0.01)  # first version's defaults: dt = 0.01, no softening
 
     nv_new, m_new, a = scenarios.consult_scenario("disk-galaxy-200")
     out_new = run(nv_new, m_new, nv_new.shape[-1], a["dt"], softening=a["softening"])
@@ -669,7 +669,7 @@ def validation():
         old_dir, new_dir = tmp / "old", tmp / "new"
         old_dir.mkdir()
         new_dir.mkdir()
-        # the course version, unpacked from the tag (read-only for git)
+        # the first version, unpacked from the tag (read-only for git)
         archive = subprocess.run(["git", "archive", OLD], capture_output=True, check=True).stdout
         subprocess.run(["tar", "-x", "-C", str(old_dir)], input=archive, check=True)
 
@@ -734,7 +734,7 @@ def validation():
 
 # ---------------------------------------------------------------- phase 2: speed
 def _measure_parallel():
-    """Course-version against current force calculators, thread scaling, cost per tree interaction."""
+    """First version against current force calculators, thread scaling, cost per tree interaction."""
     import numba
 
     from nbody_sim.integrators.force_calculators import barnes_hut as bh_new
@@ -758,7 +758,7 @@ def _measure_parallel():
         return rng.standard_normal((n, 3)), np.full(n, 1.0 / n)
 
     def timings(f, pos, m, reps, **kw):
-        # the course version of the direct sum has no softening argument, so it is timed without
+        # the first version of the direct sum has no softening argument, so it is timed without
         f(pos, m, 1.0, 1e-12, **kw)
         out = []
         for _ in range(reps):
@@ -861,7 +861,7 @@ def p3m_fix():
     print("p3m")
     from nbody_sim.integrators.force_calculators import numba_jit, p3m
 
-    # course version: run with its own package from the tag, against its own exact direct sum
+    # first version: run with its own package from the tag, against its own exact direct sum
     snippet = (
         "import time, numpy as np\n"
         "from nbody_sim.integrators.force_calculators import p3m, vectorized\n"
@@ -1257,7 +1257,7 @@ def euler_instability():
     chunk = round(0.05 * period / dt)
     t = np.arange(1, 61) * chunk * dt
     errors = {}
-    for x0, label, key in [(old_state, "8-digit initial data (course)", "eulerBreakOld"), (exact, "exact initial data (now)", "eulerBreakNew")]:
+    for x0, label, key in [(old_state, "8-digit initial data (before)", "eulerBreakOld"), (exact, "exact initial data (now)", "eulerBreakNew")]:
         x, err = x0.copy(), []
         for k in range(60):
             x = advance(x, chunk, dt)
@@ -1327,9 +1327,78 @@ def stability():
     num("stabEnergy", summary["max_energy_error"], ".1e")
 
 
+def relativity_precession():
+    print("mercury precession with general relativity")
+    from nbody_sim.config import DAY, SPEED_OF_LIGHT
+    from nbody_sim.integrators.wisdom_holman import wisdom_holman_integrator
+
+    m, state, unit_days = _solar_merged()
+    raw = json.loads(Path("assets/jpl_data_20240201.json").read_text())["scenarios"]["solar-system-2024-02-01"]
+    light_speed = SPEED_OF_LIGHT * unit_days * DAY / raw["length_scale"]  # model units
+    dt_days, every_years, years = 4, 10, 1000
+    every = round(every_years * 365.25 / dt_days)
+    n = round(years / every_years) + 1
+    rates = {}
+    for gr in (False, True):
+        x = np.zeros(state.shape + (n,))
+        x[..., 0] = state
+        out = wisdom_holman_integrator(x, m, n, dt_days / unit_days, save_every=every,
+                                       light_speed=light_speed if gr else None)
+        rates[gr] = _mercury_precession(out, m, every_years)
+    num("precNewton", rates[False], ".0f")
+    num("precGR", rates[True], ".0f")
+    num("precGRDiff", rates[True] - rates[False], ".1f")
+
+
+def chaos():
+    print("MEGNO (needs outputs/stability/chaos_indicators/megno.npz from scripts/chaos_indicators.py)")
+    path = Path("outputs/stability/chaos_indicators/megno.npz")
+    if not path.exists():
+        print("  skipped: run scripts/chaos_indicators.py --no-show first")
+        return
+    d = np.load(path, allow_pickle=False)
+    base = "solar-system-2024-02-01_5e+07y_4copies_"
+    runs = [("dt8d_wisdom-holman", "8 days", "Eight"), ("dt4d_wisdom-holman", "4 days", "Four"),
+            ("dt4d_wisdom-holman_gr", "4 days, relativity", "FourGR"), ("dt2d_wisdom-holman_gr", "2 days, relativity", "TwoGR")]
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.2))
+    for k, (run, label, key) in enumerate(runs):
+        t, y = d[f"{base}{run}/t_years"] / 1e6, d[f"{base}{run}/megno_full"]
+        for c in range(y.shape[0]):
+            axes[0].semilogy(t, y[c], lw=0.8, color=f"C{k}", label=label if c == 0 else None)
+        num(f"megno{key}", y[:, -1].mean(), ".2f" if y[:, -1].mean() < 10 else ".0f")
+    axes[0].semilogy(d["model_t_years"] / 1e6, d["model_megno"], ls="--", color=FG, lw=0.8,
+                     label=r"model: shear + chaos, $\tau$ = 5 Myr")
+    axes[0].axhline(2, color=FG, lw=0.5)
+    axes[0].set_xlim(0, 200)
+    axes[0].set_xlabel("million years")
+    axes[0].set_ylabel(r"$\langle Y\rangle$")
+    axes[0].set_title("MEGNO of the full tangent vector, 4 copies")
+    axes[0].legend(fontsize=7)
+    run = f"{base}dt4d_wisdom-holman_gr"
+    t, sec = d[f"{run}/t_years"][1:] / 1e6, d[f"{run}/megno_secular"][:, 0]  # mercury, every copy
+    for c in range(sec.shape[0]):
+        axes[1].plot(t, sec[c], lw=0.8, color=f"C{c}", label=f"copy {c + 1}")
+    axes[1].axhline(2, color=FG, lw=0.5)
+    axes[1].set_xlabel("million years")
+    axes[1].set_ylabel(r"$\langle Y\rangle$")
+    axes[1].set_title("MEGNO of Mercury's secular part (4 days, relativity)")
+    axes[1].legend(fontsize=7)
+    save(fig, "megno.png", dpi=160)
+    plt.close(fig)
+    half = np.searchsorted(t, t[-1] / 2)
+    num("megnoSecYears", t[-1], ".0f")
+    num("megnoSecHalfYears", t[half], ".0f")
+    num("megnoSecHalfMin", sec[:, half].min(), ".2f")
+    num("megnoSecHalfMax", sec[:, half].max(), ".2f")
+    num("megnoSecEndMin", sec[:, -1].min(), ".2f")
+    num("megnoSecEndMax", sec[:, -1].max(), ".2f")
+    num("megnoChaosExpected", 2 + 0.5 * t[-1] / 5, ".0f")
+
+
 PARTS = [galaxy, animations, softening, jacobian, kepler, convergence, fixed_centres, jpl, periodic, verlet_speed,
          barnes_hut, big_galaxy, validation, parallel, p3m_fix, bh_momentum, profile,
-         precession, false_chaos, euler_instability, stability]
+         precession, false_chaos, euler_instability, stability,
+         relativity_precession, chaos]
 
 if __name__ == "__main__":
     import resource
